@@ -751,6 +751,16 @@ export const useAIStore = create<AIState>((set, get) => ({
         break;
       }
 
+      case 'chat:vision_unsupported': {
+        // 模型不认图片：这一轮只发了文字。必须说出来，否则用户以为图已经送达
+        if (evt.messageId !== get().streamingMessageId) break;
+        pushToast('当前模型不支持图片', {
+          description: '已去掉图片、保留文字重发。可在设置里换一个支持视觉的模型。',
+          variant: 'default',
+        });
+        break;
+      }
+
       case 'chat:plan': {
         // 计划模式：一轮的写操作清单到了，等用户点确认；期间后台在 await 这个决定
         set({

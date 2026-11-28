@@ -546,6 +546,7 @@ async function runAgentTurnInner(params: AgentTurnParams): Promise<void> {
          * UI 在头部显示「重试 2/5 · 4s」，正文保持干净。
          */
         onRetry: () => {},
+        onVisionUnsupported: () => safePost(onEvent, { type: 'chat:vision_unsupported', messageId }),
         onStatus: (status) =>
           safePost(onEvent, {
             type: 'chat:status',

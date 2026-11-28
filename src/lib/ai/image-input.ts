@@ -19,6 +19,13 @@ export const CHAT_IMAGE_MAX_EDGE = 1024;
 export const CHAT_IMAGE_MAX_BYTES = 300 * 1024;
 /** 一轮最多几张 */
 export const CHAT_IMAGE_MAX_COUNT = 3;
+/**
+ * 只有图片、没有文字时补的那句话。
+ *
+ * 单独导出是为了让「模型不支持视觉」的降级能认出它：
+ * 这句话不是用户写的，去图重发时不能把它当成"用户还有文字"的证据。
+ */
+export const IMAGE_ONLY_PROMPT = '请看这张图片，并结合我的书签库回答。';
 
 export interface ChatImage {
   id: string;
@@ -96,7 +103,7 @@ export function buildUserContent(text: string, images?: readonly ChatImage[]): s
     parts.push({ type: 'image_url', image_url: { url: image.dataUrl, detail: 'auto' } });
   }
   // 只有图片没有文字：给模型一句明确的任务，避免它回"你想让我做什么"
-  if (!text) parts.unshift({ type: 'text', text: '请看这张图片，并结合我的书签库回答。' });
+  if (!text) parts.unshift({ type: 'text', text: IMAGE_ONLY_PROMPT });
   return parts;
 }
 
@@ -108,4 +115,74 @@ export function imagePlaceholder(images: readonly ChatImage[]): string {
 /** 从消息里取可发送的图片（老版本数据没有该字段） */
 export function imagesOf(message: { images?: ChatImage[] }): ChatImage[] {
   return Array.isArray(message.images) ? message.images.filter((i) => !!i?.dataUrl) : [];
+}
+
+/** content 里的纯文本（数组形态时拼接 text 片段；没有文字返回空串） */
+export function contentText(content: string | ContentPart[] | null | undefined): string {
+  if (!content) return '';
+  if (typeof content === 'string') return content;
+  return content
+    .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+    .map((p) => p.text)
+    .join('');
+}
+
+/** content 里有几张图 */
+export function contentImageCount(content: string | ContentPart[] | null | undefined): number {
+  if (!content || typeof content === 'string') return 0;
+  return content.filter((p) => p.type === 'image_url').length;
+}
+
+/**
+ * 这条 content 是不是「只有图片」。
+ *
+ * `buildUserContent` 会给纯图消息补一句 `IMAGE_ONLY_PROMPT`，所以不能只看
+ * `contentText()` 是否为空——那句提示不是用户写的，不能当作"还有文字可发"。
+ */
+export function isImageOnlyContent(content: string | ContentPart[] | null | undefined): boolean {
+  if (contentImageCount(content) === 0) return false;
+  const text = contentText(content).trim();
+  return !text || text === IMAGE_ONLY_PROMPT;
+}
+
+/**
+ * 400 是否属于「这个模型不认图片」。
+ *
+ * 各家的措辞不统一（invalid content type / image_url not supported /
+ * multimodal not supported / expected string），但都围绕 content 与 image。
+ * **只有 400 才走这条降级**：401 是 key 错、429 是限流、5xx 是服务端，
+ * 把它们当"不支持视觉"去掉图片重发，只会掩盖真正的原因并浪费一次请求。
+ */
+export function isVisionUnsupportedError(status: number | undefined, message: string): boolean {
+  if (status !== 400) return false;
+  return /image|vision|multimodal|content[\s_-]*type|content[\s_-]*parts?|expected\s+string/i.test(message);
+}
+
+/** 去掉 content 里的所有图片片段，只留文字；没有文字时返回 null */
+export function stripImagesFromContent(
+  content: string | ContentPart[] | null | undefined,
+): string | ContentPart[] | null {
+  if (!content || typeof content === 'string') return content ?? null;
+  const text = contentText(content).trim();
+  // 纯图消息里的那句自动提示不能留下来：去掉图之后它就在要求模型看一张不存在的图
+  return text && text !== IMAGE_ONLY_PROMPT ? contentText(content) : null;
+}
+
+/**
+ * 为「模型不支持视觉」准备一份去掉图片的消息副本。
+ *
+ * 返回 `null` 表示没有任何消息真的带图——调用方据此判定"这次 400 不是图片引起的"，
+ * 不要盲目重发。只处理 user 消息：assistant/tool 永远不该出现图片片段。
+ */
+export function degradeImagesForRetry<T extends { role: string; content: string | ContentPart[] | null }>(
+  messages: readonly T[],
+): T[] | null {
+  let changed = false;
+  const out = messages.map((m) => {
+    if (m.role !== 'user' || contentImageCount(m.content) === 0) return m;
+    changed = true;
+    // 只有图片没有文字时不能发空 content：留一句说明，让模型知道这里原本有图
+    return { ...m, content: stripImagesFromContent(m.content) ?? '[图片已省略]' };
+  });
+  return changed ? out : null;
 }

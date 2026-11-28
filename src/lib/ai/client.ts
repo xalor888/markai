@@ -6,7 +6,12 @@ import { lookupActiveModel } from '@/lib/models/runtime';
 import { buildRequestHeaders, getStableSessionId } from './request-headers';
 import type { AIConfig } from './types';
 import { reasoningPayload } from '@/lib/models/request';
-import type { ContentPart } from './image-input';
+import {
+  degradeImagesForRetry,
+  isImageOnlyContent,
+  isVisionUnsupportedError,
+  type ContentPart,
+} from './image-input';
 
 /** AI 请求错误（携带用户可读的中文信息） */
 export class ChatError extends Error {
@@ -76,6 +81,8 @@ export interface StreamHandlers {
   onToolCall: (toolCall: ApiToolCall) => void;
   /** 请求失败自动重试提示（attempt 从 1 开始） */
   onRetry?: (attempt: number) => void;
+  /** 模型不支持图片、已去掉图片保留文字重发（UI 据此提示「当前模型不支持图片」） */
+  onVisionUnsupported?: () => void;
   /** 阶段变化：连接 / 等待首字节 / 开始出字 / 重试中。UI 用它显示"到底在干什么" */
   onStatus?: (status: StreamStatus) => void;
   /**
@@ -260,6 +267,15 @@ export async function chatCompletion(
 
   const reasoning = isReasoningRequest(config);
   let retried = 0;
+  /*
+   * 这一轮实际发送的消息。
+   *
+   * 模型不支持视觉时要**保留文字重发一次**，但只能在原始消息上做一次：
+   * 降级后的请求若再失败（这次是真错误），拿降级版继续重试会把
+   * 「图片不支持」这条信息丢掉，用户只看到第二个莫名其妙的错误。
+   */
+  let attemptMessages = messages;
+  let visionDegraded = false;
   for (;;) {
     // 推理模型从请求发出那一刻就在思考，不该先显示「连接模型」让人以为还没开始
     handlers.onStatus?.({
@@ -272,7 +288,7 @@ export async function chatCompletion(
         url,
         headers,
         config,
-        messages,
+        attemptMessages,
         tools,
         signal,
         wrappedHandlers,
@@ -289,11 +305,43 @@ export async function chatCompletion(
         [400, 404, 405].includes(e.status)
       ) {
         try {
-          return await requestNonStream(url, headers, config, messages, tools, signal, wrappedHandlers);
+          return await requestNonStream(url, headers, config, attemptMessages, tools, signal, wrappedHandlers);
         } catch (e2) {
           // 降级也失败：继续走外层重试判断
           if (!(e2 instanceof ChatError)) throw e2;
           e = e2;
+        }
+      }
+      /*
+       * 模型不支持图片：去掉图片、保留文字重发一次。
+       *
+       * 顺序很关键——先确认"不是端点不认 stream"，再怀疑多模态。
+       * 只在真的带了图片时才做；否则 400 是参数/权限问题，去图重发解决不了任何事。
+       */
+      if (
+        !visionDegraded &&
+        !hasOutput &&
+        e instanceof ChatError &&
+        isVisionUnsupportedError(e.status, e.message)
+      ) {
+        /*
+         * 当前这条用户消息只有图片、没有文字时，去图重发等于发一条空消息。
+         * 必须在降级前判断：否则用户只会收到一句莫名其妙的占位文本，
+         * 而不是"换一个支持视觉的模型"这个真正可执行的下一步。
+         */
+        const currentUser = [...attemptMessages].reverse().find((m) => m.role === 'user');
+        if (currentUser && isImageOnlyContent(currentUser.content)) {
+          throw new ChatError(
+            '当前模型不支持图片，而这条消息只有图片、没有文字。请换一个支持视觉的模型，或补充文字后重发。',
+            400,
+          );
+        }
+        const degraded = degradeImagesForRetry(attemptMessages);
+        if (degraded) {
+          visionDegraded = true;
+          attemptMessages = degraded;
+          handlers.onVisionUnsupported?.();
+          continue;
         }
       }
       // 可恢复错误自动重连（用户取消的 499 不在重试范围）

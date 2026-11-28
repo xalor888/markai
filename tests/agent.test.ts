@@ -837,6 +837,104 @@ async function okA(name: string, fn: () => Promise<void> | void) {
     ok('已取消的请求立即抛错', () => assert.ok(threw));
   }
 
+  /* ── T1.5: 非视觉模型的图片降级 ── */
+  console.log('\n[T1.5] 非视觉模型的图片降级（400 → 去图 → 重发）');
+  {
+    const { chatCompletion } = await import('../src/lib/ai/client');
+    const { buildUserContent } = await import('../src/lib/ai/image-input');
+    const picture = {
+      id: 'img-1',
+      dataUrl: 'data:image/webp;base64,AAAA',
+      name: '截图.png',
+      width: 800,
+      height: 600,
+    };
+    const visionError = (message: string, status = 400) =>
+      new Response(JSON.stringify({ error: { message } }), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    fetchCalls.length = 0;
+    sseQueue = [
+      visionError('image_url is not supported by this model'),
+      // 400 会先走一次非流式降级（部分代理不认 stream），它也拿到同一个 400
+      visionError('image_url is not supported by this model'),
+      sseResponse([
+        sseEvent(JSON.stringify({ choices: [{ delta: { content: '按文字回答。' } }] })),
+        sseEvent('[DONE]'),
+      ]),
+    ];
+    let degraded = 0;
+    const turn = await chatCompletion(
+      TEST_CONFIG,
+      [{ role: 'user', content: buildUserContent('这张图里是什么', [picture]) }],
+      [],
+      new AbortController().signal,
+      {
+        onText: () => {},
+        onToolCall: () => {},
+        onVisionUnsupported: () => {
+          degraded += 1;
+        },
+      },
+    );
+    ok('去图后保留文字重发成功', () => assert.equal(turn.content, '按文字回答。'));
+    ok('降级回调只触发一次（UI 据此提示，不重复弹）', () => assert.equal(degraded, 1));
+    ok('重发请求里已没有图片片段，文字原样保留', () => {
+      assert.equal(fetchCalls.length, 3, `实际 ${fetchCalls.length} 次请求`);
+      const last = JSON.parse(String(fetchCalls[2]!.init.body)) as {
+        messages: { role: string; content: unknown }[];
+      };
+      const user = last.messages.find((m) => m.role === 'user')!;
+      assert.equal(user.content, '这张图里是什么');
+    });
+
+    // 401 不是"不支持视觉"：不能去掉图片掩盖真正的鉴权错误
+    fetchCalls.length = 0;
+    sseQueue = [visionError('invalid api key', 401)];
+    let authMessage = '';
+    try {
+      await chatCompletion(
+        TEST_CONFIG,
+        [{ role: 'user', content: buildUserContent('看图', [picture]) }],
+        [],
+        new AbortController().signal,
+        { onText: () => {}, onToolCall: () => {}, onVisionUnsupported: () => assert.fail('401 不该触发去图') },
+      );
+    } catch (e) {
+      authMessage = e instanceof Error ? e.message : String(e);
+    }
+    ok('401 不触发图片降级，错误原样抛给用户', () => {
+      assert.match(authMessage, /401/);
+      assert.equal(fetchCalls.length, 1, '401 不该重发');
+    });
+
+    // 纯图消息去图后等于空消息：必须直接给出可执行的下一步，而不是发一句占位文本
+    fetchCalls.length = 0;
+    sseQueue = [
+      visionError('image_url is not supported by this model'),
+      visionError('image_url is not supported by this model'),
+    ];
+    let onlyImageMessage = '';
+    try {
+      await chatCompletion(
+        TEST_CONFIG,
+        [{ role: 'user', content: buildUserContent('', [picture]) }],
+        [],
+        new AbortController().signal,
+        { onText: () => {}, onToolCall: () => {}, onVisionUnsupported: () => assert.fail('纯图不该降级') },
+      );
+    } catch (e) {
+      onlyImageMessage = e instanceof Error ? e.message : String(e);
+    }
+    ok('纯图消息明确提示换模型，不发出空消息', () => {
+      assert.match(onlyImageMessage, /只有图片/);
+      assert.match(onlyImageMessage, /支持视觉/);
+      assert.equal(fetchCalls.length, 2, '不该再发第三次');
+    });
+  }
+
   /* ── T2: Agent 工具循环：调用 search_bookmarks → 回填 → 最终回复 ── */
   console.log('\n[T2] Agent 工具循环（工具调用 → 执行 → 最终回复）');
   {

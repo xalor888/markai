@@ -12,9 +12,16 @@
 import assert from 'node:assert/strict';
 import {
   CHAT_IMAGE_MAX_COUNT,
+  IMAGE_ONLY_PROMPT,
   buildUserContent,
+  contentImageCount,
+  contentText,
+  degradeImagesForRetry,
   imagePlaceholder,
   imagesOf,
+  isImageOnlyContent,
+  isVisionUnsupportedError,
+  stripImagesFromContent,
   type ChatImage,
 } from '../src/lib/ai/image-input';
 import { IMAGE_TOKEN_ESTIMATE, estimateRequestTokens } from '../src/lib/ai/agent';
@@ -129,6 +136,85 @@ ok('dataUrlByteLength 按 base64 实际字节算（含填充）', () => {
   assert.equal(dataUrlByteLength('data:image/png;base64,AAA='), 2);
   assert.equal(dataUrlByteLength('data:image/png;base64,AA=='), 1);
   assert.equal(dataUrlByteLength('not-a-data-url'), 0);
+});
+
+console.log('\n[P5] 非视觉模型降级');
+
+ok('只有 400 + 图片相关文案才判定为「模型不支持视觉」', () => {
+  assert.equal(isVisionUnsupportedError(400, 'image_url is not supported by this model'), true);
+  assert.equal(isVisionUnsupportedError(400, 'invalid content type: expected string'), true);
+  assert.equal(isVisionUnsupportedError(400, 'multimodal input not supported'), true);
+  assert.equal(isVisionUnsupportedError(400, 'content parts are not allowed'), true);
+  // 状态码不对就不该去图重发：401 是 key、422 是语义、5xx 是服务端
+  for (const status of [401, 403, 422, 429, 500, 503, undefined]) {
+    assert.equal(isVisionUnsupportedError(status, 'image_url is not supported'), false, `status ${status}`);
+  }
+  // 400 但和图片无关：参数错、模型名错，去图解决不了
+  assert.equal(isVisionUnsupportedError(400, 'model gpt-x does not exist'), false);
+});
+
+ok('contentText / contentImageCount 对三种形态都稳定', () => {
+  assert.equal(contentText(null), '');
+  assert.equal(contentText(undefined), '');
+  assert.equal(contentText('纯文本'), '纯文本');
+  assert.equal(contentText(buildUserContent('看图', [img('a')])), '看图');
+  assert.equal(contentImageCount('纯文本'), 0);
+  assert.equal(contentImageCount(null), 0);
+  assert.equal(contentImageCount(buildUserContent('看图', [img('a'), img('b')])), 2);
+});
+
+ok('纯图消息被识别为「只有图片」（自动补的那句提示不算文字）', () => {
+  const content = buildUserContent('', [img('a')]);
+  assert.equal(contentText(content), IMAGE_ONLY_PROMPT);
+  assert.equal(isImageOnlyContent(content), true);
+  assert.equal(isImageOnlyContent(buildUserContent('帮我找类似的', [img('a')])), false);
+  assert.equal(isImageOnlyContent('只有文字'), false);
+});
+
+ok('去图只留文字；纯图消息不留那句「请看这张图片」', () => {
+  assert.deepEqual(stripImagesFromContent(buildUserContent('看图', [img('a')])), '看图');
+  assert.equal(stripImagesFromContent(buildUserContent('', [img('a')])), null);
+  assert.equal(stripImagesFromContent('纯文本'), '纯文本');
+  assert.equal(stripImagesFromContent(null), null);
+});
+
+ok('没有图片的消息不触发降级（返回 null，不盲目重发）', () => {
+  assert.equal(degradeImagesForRetry([{ role: 'user', content: '你好' }]), null);
+  assert.equal(
+    degradeImagesForRetry([
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: '你好' },
+    ]),
+    null,
+  );
+});
+
+ok('降级保留文字、去掉图片，并且不动非 user 消息', () => {
+  const messages = [
+    { role: 'system', content: 'sys' },
+    { role: 'assistant', content: '上一轮回答' },
+    { role: 'user', content: buildUserContent('这张图里是什么', [img('a'), img('b')]) },
+  ];
+  const out = degradeImagesForRetry(messages);
+  assert.ok(out);
+  assert.equal(out.length, 3);
+  assert.equal(out[0]!.content, 'sys');
+  assert.equal(out[1]!.content, '上一轮回答');
+  assert.equal(out[2]!.content, '这张图里是什么');
+  assert.equal(contentImageCount(out[2]!.content), 0);
+  // 原始数组不能被就地改写：调用方还要用它再试一次
+  assert.equal(contentImageCount(messages[2]!.content), 2);
+});
+
+ok('历史里的纯图消息降级成占位文本，不产出空 content', () => {
+  const out = degradeImagesForRetry([
+    { role: 'user', content: buildUserContent('', [img('a')]) },
+    { role: 'assistant', content: '看到了' },
+    { role: 'user', content: buildUserContent('继续', [img('b')]) },
+  ]);
+  assert.ok(out);
+  assert.equal(out[0]!.content, '[图片已省略]');
+  assert.equal(out[2]!.content, '继续');
 });
 
 console.log(`\n✓ image-input 测试通过：${passed} 项`);

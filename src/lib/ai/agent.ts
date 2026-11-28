@@ -1,7 +1,13 @@
 /** ── Agent 主循环：流式对话 + 工具调用循环 ── */
 
 import { chatCompletion, ChatError, type ApiMessage, type ApiToolCall } from './client';
-import { buildUserContent, imagePlaceholder, imagesOf, type ChatImage } from './image-input';
+import {
+  buildUserContent,
+  degradeImagesForRetry,
+  imagePlaceholder,
+  imagesOf,
+  type ChatImage,
+} from './image-input';
 import { formatMemoriesForPrompt, getMemories, type MemoryItem } from './memory';
 import { personalInstruction } from '@/lib/pet/personal';
 import { API_TOOL_DEFINITIONS, buildTimeContext, organizeStagingInstruction, PLAN_MODE_INSTRUCTION, SYSTEM_PROMPT } from './prompts';
@@ -500,6 +506,14 @@ async function runAgentTurnInner(params: AgentTurnParams): Promise<void> {
    * 未声明的写操作照样走逐回次确认（见下面的写循环）。取消则整轮零写入。
    */
   let turnGrant: { approved: boolean; tools: Map<string, number | null> } | null = null;
+  /**
+   * 这一轮里模型已经证明自己看不懂图。
+   *
+   * 降级只在 `chatCompletion` 内部生效，而 Agent 一次任务会调用它多轮
+   * （工具调用 → 回填 → 再问）。不记住这个结论的话，每一轮都会重新带上
+   * 图片、再吃一次 400、再弹一次提示——用户看到同一个 toast 反复刷屏。
+   */
+  let visionUnsupported = false;
 
   /**
    * 这一步是否落在"已批准范围"内。
@@ -546,7 +560,22 @@ async function runAgentTurnInner(params: AgentTurnParams): Promise<void> {
          * UI 在头部显示「重试 2/5 · 4s」，正文保持干净。
          */
         onRetry: () => {},
-        onVisionUnsupported: () => safePost(onEvent, { type: 'chat:vision_unsupported', messageId }),
+        onVisionUnsupported: () => {
+          // 只在第一次发现时提示一次；后续轮次静默沿用文字版本
+          if (!visionUnsupported) {
+            visionUnsupported = true;
+            /*
+             * 把降级落到整轮消息上，而不只是这一次请求：
+             * 下一轮回填工具结果时用的还是 apiMessages，不就地替换的话
+             * 图片会重新出现在请求里，再吃一次 400。
+             */
+            const degraded = degradeImagesForRetry(apiMessages);
+            if (degraded) {
+              apiMessages.splice(0, apiMessages.length, ...degraded);
+            }
+            safePost(onEvent, { type: 'chat:vision_unsupported', messageId });
+          }
+        },
         onStatus: (status) =>
           safePost(onEvent, {
             type: 'chat:status',

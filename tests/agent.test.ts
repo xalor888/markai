@@ -24,6 +24,7 @@ import type { MemoryItem } from '../src/lib/ai/memory';
 import { API_TOOL_DEFINITIONS, TOOL_DEFINITIONS } from '../src/lib/ai/prompts';
 import { executeTool, TOOL_META } from '../src/lib/ai/tools';
 import type { AIConfig, ChatInbound, ChatMessage, ChatOutbound, DeletionProposal, ReasoningEffort } from '../src/lib/ai/types';
+import type { ChatImage } from '../src/lib/ai/image-input';
 import { getModelContextWindow, normalizeReasoningEffort, resolveConfig } from '../src/lib/providers';
 import { activeCatalogSize, lookupActiveModel, setActiveCatalog } from '../src/lib/models/runtime';
 import { z } from 'zod';
@@ -717,6 +718,7 @@ function runTurnWith(
     config?: Partial<AIConfig>;
     requestPlanApproval?: (plan: { name: string; summary: string }[], messageId: string) => Promise<boolean>;
     messageId?: string;
+    images?: ChatImage[];
   } = {},
 ): Promise<void> {
   const events = opts.events ?? [];
@@ -728,6 +730,7 @@ function runTurnWith(
     signal: new AbortController().signal,
     onEvent: (e) => events.push(e),
     ...(opts.requestPlanApproval ? { requestPlanApproval: opts.requestPlanApproval } : {}),
+    ...(opts.images ? { images: opts.images } : {}),
   });
 }
 
@@ -932,6 +935,64 @@ async function okA(name: string, fn: () => Promise<void> | void) {
       assert.match(onlyImageMessage, /只有图片/);
       assert.match(onlyImageMessage, /支持视觉/);
       assert.equal(fetchCalls.length, 2, '不该再发第三次');
+    });
+  }
+
+  /* ── T1.6: 降级在整轮内粘住（工具轮之后不再带图） ── */
+  console.log('\n[T1.6] 图片降级在工具轮之后仍然生效');
+  {
+    const picture = {
+      id: 'img-1',
+      dataUrl: 'data:image/webp;base64,AAAA',
+      name: '截图.png',
+      width: 800,
+      height: 600,
+    };
+    const visionError = () =>
+      new Response(JSON.stringify({ error: { message: 'image_url is not supported by this model' } }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    fetchCalls.length = 0;
+    sseQueue = [
+      // 第 1 轮：流式 400 → 非流式 400 → 去图重发，模型改去查书签
+      visionError(),
+      visionError(),
+      sseResponse([
+        sseEvent(
+          JSON.stringify({
+            choices: [
+              { delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'search_bookmarks', arguments: '{"query":"GitHub"}' } }] } },
+            ],
+          }),
+        ),
+        sseEvent('[DONE]'),
+      ]),
+      // 第 2 轮：必须直接是文字版本，不能再吃一次 400
+      finalRound('按文字查到了 2 条。'),
+    ];
+
+    const events: ChatOutbound[] = [];
+    await runTurnWith('这张图里是什么，顺便查 GitHub', {
+      events,
+      images: [picture],
+    });
+
+    const notices = events.filter((e) => e.type === 'chat:vision_unsupported');
+    ok('提示只弹一次（工具轮之后不重复刷屏）', () => assert.equal(notices.length, 1));
+    ok('工具轮之后的请求不再携带图片', () => {
+      assert.equal(fetchCalls.length, 4, `实际 ${fetchCalls.length} 次请求`);
+      const second = JSON.parse(String(fetchCalls[3]!.init.body)) as {
+        messages: { role: string; content: unknown }[];
+      };
+      const user = second.messages.find((m) => m.role === 'user')!;
+      assert.equal(typeof user.content, 'string', '第二轮仍带数组说明图片没被去掉');
+      assert.doesNotMatch(String(user.content), /data:image/);
+    });
+    ok('最终回答照常给出', () => {
+      const text = events.filter((e) => e.type === 'chat:delta').map((e) => (e as { text: string }).text).join('');
+      assert.match(text, /2 条/);
     });
   }
 

@@ -12,6 +12,8 @@
  * 压缩失败/格式不支持时**明确报错**，不静默换成"图片已附带"的假象。
  */
 import { compressImageFile, dataUrlByteLength } from '@/lib/ui/image-upload';
+import { lookupActiveModel } from '@/lib/models/runtime';
+import type { VisionSupport } from './types';
 
 /** 聊天图片长边上限：够看清截图里的字，又不至于把预算吃光 */
 export const CHAT_IMAGE_MAX_EDGE = 1024;
@@ -186,3 +188,23 @@ export function degradeImagesForRetry<T extends { role: string; content: string 
   });
   return changed ? out : null;
 }
+
+/**
+ * 这个请求到底会不会带图。
+ *
+ * 优先级：用户显式声明 > 模型目录的 `attachment` > 未知。
+ * 返回 `'unknown'` 时调用方仍会发图，并在 400 时走一次降级——
+ * 这是「猜错也只是多花一次请求」的兜底，不是能力判断。
+ */
+export function resolveVisionSupport(
+  declared: VisionSupport | undefined,
+  modelId: string,
+): 'supported' | 'unsupported' | 'unknown' {
+  if (declared === 'supported') return 'supported';
+  if (declared === 'unsupported') return 'unsupported';
+  const model = lookupActiveModel(modelId);
+  // 目录没预热或查不到该模型：不臆断，交给 400 降级兜底
+  if (!model) return 'unknown';
+  return model.attachment ? 'supported' : 'unsupported';
+}
+

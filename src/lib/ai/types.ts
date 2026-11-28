@@ -4,6 +4,23 @@ import type { UndoApplyResult, UndoPoint } from '@/lib/undo/types';
 import type { CatalogIssue, ModelCatalog } from '@/lib/models/types';
 import type { ChatImage } from './image-input';
 
+/**
+ * 用户对「这个模型能不能看图」的声明。
+ *
+ * `auto` 是默认：先问模型目录的 `attachment`，目录也说不知道就**带图去试**，
+ * 被 400 拒了再降级。不默认 `unsupported` 的理由：目录对自定义网关 / 本地模型
+ * 几乎总是查不到，默认"不能看图"会让这些用户永远发不出图——
+ * 猜错的方向必须是"多试一次"，不是"少给能力"。
+ */
+export type VisionSupport = 'auto' | 'supported' | 'unsupported';
+
+export const VISION_SUPPORT_VALUES: readonly VisionSupport[] = ['auto', 'supported', 'unsupported'];
+
+/** 把任意存下来的值收窄成合法三态；非法值回落 auto */
+export function normalizeVisionSupport(raw: unknown): VisionSupport {
+  return raw === 'supported' || raw === 'unsupported' ? raw : 'auto';
+}
+
 /** 工具执行状态 */
 /**
  * running/done/error/canceled。
@@ -191,6 +208,14 @@ export interface AIConfig {
    * 这里只存「用户想要的那一档」，具体发什么由模型能力决定。
    */
   reasoningEffort?: ReasoningEffort;
+  /**
+   * 这个模型能不能看图。`auto` = 先看模型目录的 `attachment`，查不到就带图去试。
+   *
+   * 为什么要给用户手动开关：目录对自定义网关 / 中转 / 本地模型基本查不到，
+   * 而这些恰恰是最容易"明明支持多模态、却被当成不支持"的场景。反过来，
+   * 已知端点不认图时提前声明，可以省掉每次发图都先吃一个 400 的往返。
+   */
+  visionSupport?: VisionSupport;
 }
 
 /** ── UI ↔ background 长连接 Port 协议（聊天流式代理） ── */

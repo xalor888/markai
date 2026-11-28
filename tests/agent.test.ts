@@ -996,6 +996,41 @@ async function okA(name: string, fn: () => Promise<void> | void) {
     });
   }
 
+  /* ── T1.7: 用户声明"不支持看图" → 第一次请求就不带图 ── */
+  console.log('\n[T1.7] 显式声明不支持视觉时，发之前就去图');
+  {
+    const picture = {
+      id: 'img-1',
+      dataUrl: 'data:image/webp;base64,AAAA',
+      name: '截图.png',
+      width: 800,
+      height: 600,
+    };
+    fetchCalls.length = 0;
+    sseQueue = [finalRound('按文字回答。')];
+
+    const events: ChatOutbound[] = [];
+    await runTurnWith('这张图里是什么', {
+      events,
+      images: [picture],
+      config: { visionSupport: 'unsupported' },
+    });
+
+    ok('请求只发一次，且没有先吃 400', () => assert.equal(fetchCalls.length, 1));
+    ok('第一次请求就已经是纯文字', () => {
+      const body = JSON.parse(String(fetchCalls[0]!.init.body)) as {
+        messages: { role: string; content: unknown }[];
+      };
+      const user = body.messages.find((m) => m.role === 'user')!;
+      assert.equal(typeof user.content, 'string');
+      assert.doesNotMatch(String(user.content), /data:image/);
+    });
+    ok('提示只发一次', () => {
+      const notices = events.filter((e) => e.type === 'chat:vision_unsupported');
+      assert.equal(notices.length, 1);
+    });
+  }
+
   /* ── T2: Agent 工具循环：调用 search_bookmarks → 回填 → 最终回复 ── */
   console.log('\n[T2] Agent 工具循环（工具调用 → 执行 → 最终回复）');
   {

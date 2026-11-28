@@ -61,6 +61,7 @@ import { useSettingsSearch } from '@/components/options/settings-search';
 import { cn } from '@/lib/utils';
 import { findModel } from '@/lib/models/catalog';
 import { effortLabel, reasoningControl } from '@/lib/models/control';
+import { normalizeVisionSupport } from '@/lib/ai/types';
 import { describeEffortRequest, effortInputIssue, sanitizeEffort } from '@/lib/models/effort';
 import type { ModelCatalog } from '@/lib/models/types';
 import type { ReasoningEffort } from '@/lib/ai/types';
@@ -324,6 +325,21 @@ export function ConfigForm() {
       : previewEffort !== 'auto' && !catalogPolicy
         ? '目录里查不到该模型：这档会按你的选择发送，是否能被识别由端点决定。'
         : null;
+
+  /*
+   * 视觉能力：目录的 `attachment` 是**建议**，用户的选择优先。
+   * 这里只负责把"目录怎么说"如实显示出来，不替用户做决定——
+   * 自定义网关/本地模型在目录里几乎总是查不到，那正是需要手动声明的场景。
+   */
+  const chosenVision = normalizeVisionSupport(config.visionSupport);
+  const catalogModel = catalog ? findModel(catalog, activeModel, config.providerId) : null;
+  const visionCatalogHint = !catalogModel
+    ? catalog
+      ? '目录里查不到这个模型：默认会带图试一次。'
+      : null
+    : catalogModel.attachment
+      ? '目录显示该模型支持图片附件。'
+      : '目录显示该模型不接受图片附件。';
 
   /**
    * 生效的上下文窗口：没手动填 → 跟随所选模型。
@@ -933,6 +949,60 @@ export function ConfigForm() {
                   <span className="min-w-0">{effortAdvisory}</span>
                 </p>
               )}
+            </div>
+          </SettingRow>
+
+          <SettingRow
+            label="图片理解（视觉）"
+            keywords="图片 发图 视觉 vision 多模态 multimodal 截图 attachment 附件"
+            wide
+            hint={
+              <>
+                决定聊天里附的图会不会发给模型。
+                {visionCatalogHint && <span className="mt-0.5 block text-muted-foreground/80">{visionCatalogHint}</span>}
+              </>
+            }
+          >
+            <div className="space-y-2">
+              <div
+                role="radiogroup"
+                aria-label="图片理解（视觉）"
+                className="flex flex-wrap items-center gap-1.5"
+                data-testid="vision-support"
+              >
+                {[
+                  { value: 'auto' as const, label: '跟随模型', title: '目录能判断就按目录，查不到就带图试一次' },
+                  { value: 'supported' as const, label: '支持看图', title: '始终带图发送（目录说没有也照发）' },
+                  { value: 'unsupported' as const, label: '不支持看图', title: '发之前就去掉图片，只发文字' },
+                ].map((opt) => {
+                  const selected = chosenVision === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      title={opt.title}
+                      onClick={() => void update({ visionSupport: opt.value })}
+                      className={cn(
+                        'rounded-full border px-2.5 py-1 text-2xs transition-colors',
+                        selected
+                          ? 'border-accent/50 bg-accent-muted font-medium text-accent'
+                          : 'border-border text-muted-foreground hover:border-input hover:text-foreground',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-2xs leading-4 text-muted-foreground">
+                {chosenVision === 'unsupported'
+                  ? '发图时会直接去掉图片、只发文字，并在聊天里提示一次——不再先吃一个 400。'
+                  : chosenVision === 'supported'
+                    ? '始终带图发送。端点若确实不认图，仍会在 400 后自动去图重发一次。'
+                    : '目录里有这个模型就按它的能力决定；查不到（自定义网关 / 本地模型）就带图试一次，被拒再降级。'}
+              </p>
             </div>
           </SettingRow>
 

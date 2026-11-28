@@ -6,6 +6,7 @@ import {
   degradeImagesForRetry,
   imagePlaceholder,
   imagesOf,
+  resolveVisionSupport,
   type ChatImage,
 } from './image-input';
 import { formatMemoriesForPrompt, getMemories, type MemoryItem } from './memory';
@@ -461,6 +462,18 @@ async function runAgentTurnInner(params: AgentTurnParams): Promise<void> {
    */
   const currentImages = params.images ?? [];
   apiMessages.push({ role: 'user', content: buildUserContent(userText, currentImages) });
+  /*
+   * 已知不支持视觉：**发之前**就去图，而不是等端点 400。
+   *
+   * 走 400 降级要多花两次请求（流式一次、非流式一次），而用户明明在设置里
+   * 声明了这个端点不认图。这里只处理确定的不支持；`unknown` 仍然带图去试。
+   */
+  const vision = resolveVisionSupport(config.visionSupport, config.model);
+  if (currentImages.length > 0 && vision === 'unsupported') {
+    const degraded = degradeImagesForRetry(apiMessages);
+    if (degraded) apiMessages.splice(0, apiMessages.length, ...degraded);
+    safePost(onEvent, { type: 'chat:vision_unsupported', messageId });
+  }
 
   /** 估算当前全部发送给模型的 token 用量（系统提示已含在 apiMessages 内，不重复计入固定开销） */
   const usedTokens = () => estimateRequestTokens(apiMessages);
@@ -513,7 +526,8 @@ async function runAgentTurnInner(params: AgentTurnParams): Promise<void> {
    * （工具调用 → 回填 → 再问）。不记住这个结论的话，每一轮都会重新带上
    * 图片、再吃一次 400、再弹一次提示——用户看到同一个 toast 反复刷屏。
    */
-  let visionUnsupported = false;
+  // 已知不支持时，上面发图前就已经去过图并提示过一次了
+  let visionUnsupported = currentImages.length > 0 && vision === 'unsupported';
 
   /**
    * 这一步是否落在"已批准范围"内。

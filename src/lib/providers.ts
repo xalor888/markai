@@ -1,6 +1,6 @@
 /** ── AI Provider 预设（OpenAI 兼容协议） ── */
 
-import type { AIConfig, ReasoningEffort } from './ai/types';
+import { normalizeVisionSupport, type AIConfig, type ReasoningEffort } from './ai/types';
 import { lookupActiveModel } from './models/runtime';
 import { sanitizeEffort } from './models/effort';
 
@@ -276,6 +276,8 @@ export function resolveConfig(saved?: Partial<AIConfig> | null): AIConfig {
     customHeaders: saved?.customHeaders ?? '',
     // 思考强度：非法/缺省一律回落 auto（宁可跟随模型，也不发一个上游不认识的档位）
     reasoningEffort: normalizeReasoningEffort(saved?.reasoningEffort),
+    // 视觉能力：同样只认三态，缺省/非法回落 auto（跟随目录，查不到就带图试）
+    visionSupport: normalizeVisionSupport(saved?.visionSupport),
     // 个性化：原样透传，非法值由纯函数层忽略（不值得在这里抛错，用户改不回来）
     addressName: saved?.addressName ?? '',
     verbosity: saved?.verbosity ?? 'normal',

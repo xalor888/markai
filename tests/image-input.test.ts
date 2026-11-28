@@ -21,9 +21,12 @@ import {
   imagesOf,
   isImageOnlyContent,
   isVisionUnsupportedError,
+  resolveVisionSupport,
   stripImagesFromContent,
   type ChatImage,
 } from '../src/lib/ai/image-input';
+import { normalizeVisionSupport } from '../src/lib/ai/types';
+import { setActiveCatalog } from '../src/lib/models/runtime';
 import { IMAGE_TOKEN_ESTIMATE, estimateRequestTokens } from '../src/lib/ai/agent';
 import { dataUrlByteLength, fitWithin } from '../src/lib/ui/image-upload';
 
@@ -215,6 +218,87 @@ ok('历史里的纯图消息降级成占位文本，不产出空 content', () =>
   assert.ok(out);
   assert.equal(out[0]!.content, '[图片已省略]');
   assert.equal(out[2]!.content, '继续');
+});
+
+/* ── 视觉能力：用户声明 > 模型目录 > 未知 ── */
+
+ok('非法/缺省的视觉配置一律回落 auto', () => {
+  assert.equal(normalizeVisionSupport(undefined), 'auto');
+  assert.equal(normalizeVisionSupport('yes'), 'auto');
+  assert.equal(normalizeVisionSupport('supported'), 'supported');
+  assert.equal(normalizeVisionSupport('unsupported'), 'unsupported');
+});
+
+ok('用户显式声明优先于模型目录', () => {
+  setActiveCatalog({
+    fetchedAt: 1,
+    source: 'remote',
+    providers: [
+      {
+        id: 'p',
+        name: 'P',
+        models: [
+          {
+            id: 'vision-model',
+            providerId: 'p',
+            name: 'V',
+            description: null,
+            contextLimit: 128000,
+            outputLimit: null,
+            reasoning: { supported: false, kind: null, efforts: [], field: null },
+            toolCall: true,
+            attachment: true,
+            cost: null,
+            updatedAt: null,
+          },
+        ],
+      },
+    ],
+  });
+  // 目录说支持，用户说不支持 → 听用户的（他可能知道网关关了多模态）
+  assert.equal(resolveVisionSupport('unsupported', 'vision-model'), 'unsupported');
+  // 目录说支持，用户没声明 → 按目录
+  assert.equal(resolveVisionSupport('auto', 'vision-model'), 'supported');
+  // 用户说支持，目录里根本没有这个模型 → 听用户的
+  assert.equal(resolveVisionSupport('supported', 'unknown-model'), 'supported');
+});
+
+ok('目录查不到模型时返回 unknown，仍然带图去试（不臆断为不支持）', () => {
+  setActiveCatalog(null);
+  assert.equal(resolveVisionSupport(undefined, 'any-model'), 'unknown');
+  assert.equal(resolveVisionSupport('auto', 'any-model'), 'unknown');
+});
+
+ok('目录说模型没有 attachment 时才判为不支持', () => {
+  setActiveCatalog({
+    fetchedAt: 1,
+    source: 'remote',
+    providers: [
+      {
+        id: 'p',
+        name: 'P',
+        models: [
+          {
+            id: 'text-only',
+            providerId: 'p',
+            name: 'T',
+            description: null,
+            contextLimit: 128000,
+            outputLimit: null,
+            reasoning: { supported: false, kind: null, efforts: [], field: null },
+            toolCall: true,
+            attachment: false,
+            cost: null,
+            updatedAt: null,
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(resolveVisionSupport('auto', 'text-only'), 'unsupported');
+  // 大小写不敏感（用户手填模型名时很常见）
+  assert.equal(resolveVisionSupport('auto', 'TEXT-ONLY'), 'unsupported');
+  setActiveCatalog(null);
 });
 
 console.log(`\n✓ image-input 测试通过：${passed} 项`);

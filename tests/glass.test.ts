@@ -443,7 +443,7 @@ async function main() {
       // 列表行 hover 指示条：行本身挂 mk-hover-rail，不能只剩设置页那一处
       assert.match(css, /\.mk-hover-rail::before/);
       const row = read('components/bookmark-list/bookmark-list.tsx');
-      assert.match(row, /'mk-hover-rail group relative flex h-11/, '书签行没挂上 hover 指示条');
+      assert.match(row, /'mk-hover-rail'/, '书签行没挂上 hover 指示条');
     });
 
     ok('所有新动画都能被 data-motion 关停（main.css 不放 !important）', () => {

@@ -1766,8 +1766,9 @@ const BookmarkRow = memo(function BookmarkRow({
       onMouseEnter={() => onActivate(index)}
       onContextMenu={(e) => onContextMenu(e, node.id)}
       className={cn(
+        'group relative flex h-11 cursor-pointer items-center gap-2.5 rounded-lg px-3 transition-colors hover:bg-muted',
         // mk-hover-rail：hover/键盘聚焦时左侧 2px accent 指示条滑入（只动 transform）
-        'mk-hover-rail group relative flex h-11 cursor-pointer items-center gap-2.5 rounded-lg px-3 transition-colors hover:bg-muted',
+        'mk-hover-rail',
         // 选中（多选/当前文件夹）与键盘高亮互斥：选中态用 accent 底，键盘高亮用描边
         selected ? 'bg-accent-muted' : active && 'bg-muted',
       )}

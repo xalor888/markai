@@ -26,10 +26,11 @@ import { useSemanticOverlay } from '@/lib/search/semantic/overlay';
 import { TagsManagerDialog } from './tags-manager-dialog';
 import { colorForTag, colorVarOf, readTagColors, type TagColorMap } from '@/lib/bookmarks/tag-colors';
 import {
+  canReconcileTags,
   collectTagCounts,
   idsForTag,
   normalizeTag,
-  pruneTagMap,
+  pruneTagMapDiff,
   readTagMap,
   saveTagMap,
   type TagMap,
@@ -417,15 +418,39 @@ export function BookmarkList({ className, compact = false }: { className?: strin
     };
   }, []);
 
+  /**
+   * 孤儿标签对账。
+   *
+   * 两个前提缺一不可：
+   *  1. 树已加载完成（`treeLoading=false` 且 roots 非空）——首帧 roots=[] 时对账，
+   *     会把全部标签当孤儿写盘清空；
+   *  2. 只删「上次确认在树里、这次消失」的 id——不把"没见过"当成"已删除"，
+   *     半截树最多漏删，不会误删。
+   */
+  const confirmedTagIdsRef = useRef<Set<string> | null>(null);
   useEffect(() => {
+    const valid = new Set(flattenBookmarks(roots).map((item) => item.id));
+    if (!canReconcileTags({ loading: treeLoading, validIds: valid })) return;
+    // 两次对账的 readTagMap 可能乱序返回；只让最后一次生效，避免旧快照覆盖新基线
+    let cancelled = false;
     void readTagMap().then((map) => {
-      const valid = new Set(flattenBookmarks(roots).map((item) => item.id));
-      const { next, removed } = pruneTagMap(map, valid);
+      if (cancelled) return;
+      const confirmed = confirmedTagIdsRef.current;
+      confirmedTagIdsRef.current = valid;
+      // 首次快照只建立基线，不做任何删除
+      if (!confirmed) {
+        setTagMap(map);
+        return;
+      }
+      const { next, removed } = pruneTagMapDiff(map, valid, confirmed);
       if (removed > 0) {
         void saveTagMap(next).then(() => setTagMap(next));
       } else setTagMap(map);
     });
-  }, [roots]);
+    return () => {
+      cancelled = true;
+    };
+  }, [roots, treeLoading]);
 
   // 输入搜索时退出标签筛选，避免"搜了却没反应"
   useEffect(() => {

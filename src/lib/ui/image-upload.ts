@@ -89,7 +89,9 @@ export async function compressImageFile(
   if ('close' in bitmap) bitmap.close();
   if (!dataUrl.startsWith('data:image/')) throw new Error('图片编码失败');
   if (dataUrlByteLength(dataUrl) > maxBytes) {
-    throw new Error('图片压缩后仍超过 800KB，请换一张更小的图片');
+    // 报实际上限，不写死 800KB：聊天图与背景图的上限不同（300KB / 800KB），
+    // 写死会对着聊天输入框说"超过 800KB"，用户按这个数换了图仍然发不出去。
+    throw new Error(`图片压缩后仍超过 ${Math.round(maxBytes / 1024)}KB，请换一张更小的图片`);
   }
   return dataUrl;
 }

@@ -23,8 +23,15 @@ export const IDEA_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_SAMPLE_IDS = 5;
 /** 单域名散落在多少个文件夹以上才算"cluster" */
 export const CLUSTER_FOLDER_THRESHOLD = 3;
+/** 一个文件夹超过多少条才算"塞太满"：找东西要滚动好几屏 */
+export const CROWDED_FOLDER_THRESHOLD = 120;
+/** 多久没往库里加东西算"收藏停了"（天） */
+export const DORMANT_DAYS = 45;
+/** 断链检测最多带多少条样本给 Agent（全库跑一遍太慢，按最近收藏取） */
+export const LINK_SAMPLE_LIMIT = 40;
 
 const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** 根级散落：只算根的直接子书签，不含文件夹（文件夹是分类，不是"没分类"） */
 function rootLevelBookmarks(roots: BNode[]): { rootTitle: string; items: LibraryItem[] }[] {
@@ -262,6 +269,175 @@ function unfiledIdea(roots: BNode[], now: number): Idea | null {
 }
 
 /**
+ * 嵌套太深：第 4 层及以下的书签。
+ *
+ * 为什么值得提：Chrome 的书签栏只有一行，第 4 层意味着用户要
+ * 「书签栏 → A → B → C」连点三次才看得到。这类书签通常收藏完就再没打开过，
+ * 不是因为它没价值，而是因为找不到。
+ */
+function deepIdea(roots: BNode[], now: number): Idea | null {
+  const insights = analyzeLibrary(roots, now);
+  if (insights.deepBookmarks === 0) return null;
+  return makeIdea(
+    {
+      id: 'deep',
+      kind: 'deep',
+      title: `${insights.deepBookmarks} 条书签藏在第 4 层以下`,
+      body: `要点开三次文件夹才看得到，实际很难再被打开。可以把常用的一层提上来，其余的按主题合并。`,
+      prompt: `帮我处理藏在深层（4 层以下）的 ${insights.deepBookmarks} 条书签：先列出路径，再建议哪些该上提到第 2 层、哪些可以合并到同主题文件夹。先给方案，等我确认再移动。`,
+      count: insights.deepBookmarks,
+      affectsWrites: true,
+      effort: 'medium',
+      evidence: [
+        evidenceOf(
+          `最深处有 ${insights.maxDepth} 层`,
+          insights.deepSamples.map((d) => ({ id: d.id, title: d.title })),
+        ),
+      ],
+    },
+    now,
+  );
+}
+
+/**
+ * 单个文件夹塞得太满。
+ *
+ * 这类问题规则层以前没提，因为它不是"错"，只是"用起来累"：
+ * 一个文件夹 300 条，滚动条拖三屏还没到底，等于没有分类。
+ */
+function crowdedIdea(roots: BNode[], now: number): Idea | null {
+  const folders: { id: string; title: string; path: string; items: LibraryItem[] }[] = [];
+  const walk = (node: BNode, parents: string[]) => {
+    if (node.url) return;
+    const path = [...parents, node.title || '文件夹'];
+    const items: LibraryItem[] = [];
+    for (const child of node.children ?? []) {
+      if (!child.url) continue;
+      items.push({
+        id: child.id,
+        title: child.title || child.url,
+        url: child.url,
+        path: path.join(' / '),
+        dateAdded: child.dateAdded ?? 0,
+      });
+    }
+    // 只统计"直接子书签"：子文件夹再多也不算这个文件夹塞满
+    if (items.length >= CROWDED_FOLDER_THRESHOLD) {
+      folders.push({ id: node.id, title: node.title || '未命名', path: path.join(' / '), items });
+    }
+    for (const child of node.children ?? []) walk(child, path);
+  };
+  for (const root of roots) {
+    for (const child of root.children ?? []) walk(child, [root.title || '根目录']);
+  }
+  if (folders.length === 0) return null;
+  folders.sort((a, b) => b.items.length - a.items.length);
+  const worst = folders[0]!;
+  return makeIdea(
+    {
+      id: 'crowded',
+      kind: 'crowded',
+      title: `「${worst.title}」里塞了 ${worst.items.length} 条`,
+      body:
+        folders.length > 1
+          ? `还有 ${folders.length - 1} 个文件夹也超过 ${CROWDED_FOLDER_THRESHOLD} 条。滚动好几屏才到底，等于没分类。`
+          : `超过 ${CROWDED_FOLDER_THRESHOLD} 条后基本只能靠搜索。按主题拆成几个子文件夹会好用很多。`,
+      prompt: `帮我拆分「${worst.path}」（${worst.items.length} 条）：先按主题聚类，给出 3~5 个建议的子文件夹名和各自条数，等我确认后再移动。`,
+      count: worst.items.length,
+      affectsWrites: true,
+      effort: 'medium',
+      evidence: [evidenceOf(`这个文件夹有 ${worst.items.length} 条直接子书签`, worst.items)],
+    },
+    now,
+  );
+}
+
+/**
+ * 库的整体画像：给模型增强用的聚合信息。
+ *
+ * 为什么不让模型自己数：它看不到全库（只发 30 条标题），任何数字都得由这里给，
+ * 模型只负责"从这些事实里看出人话"。这也让 prompt 里每个数字都可核对。
+ */
+export interface LibraryProfile {
+  total: number;
+  folders: number;
+  emptyFolders: number;
+  duplicateExtra: number;
+  staleCount: number;
+  deepCount: number;
+  unfiledCount: number;
+  /** 最近 7 天新增 */
+  added7d: number;
+  /** 距上次新增多少天（库没动静时用） */
+  daysSinceAdded: number | null;
+  /** 条数最多的 3 个文件夹（含条数），让模型能说"你的设计夹快装不下了" */
+  topFolders: { title: string; count: number }[];
+  /** 域名分布前 5，模型据此判断"这个人到底在收藏什么" */
+  topDomains: { host: string; count: number }[];
+}
+
+export function buildLibraryProfile(roots: BNode[], now: number = Date.now()): LibraryProfile {
+  const insights = analyzeLibrary(roots, now);
+  const folderCounts: { title: string; count: number }[] = [];
+  const domainCounts = new Map<string, number>();
+  let newest = 0;
+  let unfiled = 0;
+  let staleCount = 0;
+  const staleCutoff = now - STALE_MONTHS * MONTH_MS;
+
+  const walk = (node: BNode, depth: number, isRoot = false) => {
+    if (node.url) {
+      const reference =
+        typeof node.dateLastUsed === 'number' && node.dateLastUsed > 0
+          ? node.dateLastUsed
+          : node.dateAdded;
+      if (typeof reference === 'number' && reference > 0 && reference < staleCutoff) staleCount++;
+      if (typeof node.dateAdded === 'number' && node.dateAdded > newest) newest = node.dateAdded;
+      try {
+        const host = new URL(node.url).hostname.replace(/^www\./, '');
+        if (host) domainCounts.set(host, (domainCounts.get(host) ?? 0) + 1);
+      } catch {
+        /* 非标准 URL 不计入域名分布 */
+      }
+      return;
+    }
+    let direct = 0;
+    for (const child of node.children ?? []) {
+      if (child.url) {
+        direct++;
+        // 根的**直接子书签**才是"没分类"：它们连一层文件夹都没进
+        if (isRoot) unfiled++;
+        walk(child, depth + 1);
+      } else {
+        walk(child, depth + 1);
+      }
+    }
+    // 根（书签栏 / 其他书签）不算"文件夹"：它必然存在，列进"最满的文件夹"只会误导
+    if (!isRoot && direct > 0) folderCounts.push({ title: node.title || '未命名', count: direct });
+  };
+  for (const root of roots) walk(root, 0, true);
+
+  const topDomains = [...domainCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'en'))
+    .slice(0, 5)
+    .map(([host, count]) => ({ host, count }));
+
+  return {
+    total: insights.total,
+    folders: insights.folders,
+    emptyFolders: insights.emptyFolders,
+    duplicateExtra: insights.duplicateExtra,
+    staleCount,
+    deepCount: insights.deepBookmarks,
+    unfiledCount: unfiled,
+    added7d: insights.added7d,
+    daysSinceAdded: newest > 0 ? Math.floor((now - newest) / DAY_MS) : null,
+    topFolders: folderCounts.sort((a, b) => b.count - a.count).slice(0, 3),
+    topDomains,
+  };
+}
+
+/**
  * 生成规则点子。
  *
  * 排序：quick 在前，其次按 count 降序，同分按 id 稳定排序。
@@ -274,6 +450,8 @@ export function generateRuleIdeas(input: IdeaInput, now: number = Date.now()): I
     emptyFolderIdea(input.roots, now),
     staleIdea(input.roots, now),
     clusterIdea(input.roots, now),
+    crowdedIdea(input.roots, now),
+    deepIdea(input.roots, now),
     unfiledIdea(input.roots, now),
   ].filter((idea): idea is Idea => idea !== null);
 
@@ -336,4 +514,24 @@ export function pruneSeen(raw: unknown, now: number = Date.now()): SeenRecord[] 
 /** 从冷却表取出仍在冷却期内的 id */
 export function activeSeenIds(records: SeenRecord[]): string[] {
   return records.map((r) => r.id);
+}
+
+/**
+ * 库的「一句话状态」：面板顶部那一行。
+ *
+ * 单独抽出来是为了让它可测：这句话里的每个数字都来自 `buildLibraryProfile`，
+ * 不允许出现"看起来不错"这种没法核对的判断。
+ */
+export function describeLibrary(profile: LibraryProfile): string {
+  if (profile.total === 0) return '还没有书签';
+  const parts: string[] = [`${profile.total} 条书签`];
+  if (profile.folders > 0) parts.push(`${profile.folders} 个文件夹`);
+  if (profile.duplicateExtra > 0) parts.push(`${profile.duplicateExtra} 条重复`);
+  if (profile.staleCount > 0) parts.push(`${profile.staleCount} 条一年没开`);
+  if (profile.daysSinceAdded !== null && profile.daysSinceAdded >= DORMANT_DAYS) {
+    parts.push(`${profile.daysSinceAdded} 天没添新`);
+  } else if (profile.added7d > 0) {
+    parts.push(`近 7 天新增 ${profile.added7d}`);
+  }
+  return parts.join(' · ');
 }

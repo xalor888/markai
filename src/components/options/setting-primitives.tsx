@@ -82,28 +82,48 @@ export function SettingsSection({
         hidden={hidden}
         data-settings-section={id}
         className={cn(
-          'scroll-mt-20 overflow-hidden rounded-xl border border-border bg-card',
-          'transition-colors',
+          'mk-pane mk-pane-card mk-section-enter scroll-mt-24 overflow-hidden rounded-[18px]',
+          'transition-shadow duration-300',
           className,
         )}
       >
-        <header className="flex items-start gap-3 px-5 py-4">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent">
+        <header className="mk-section-head flex items-center gap-3.5 px-5 py-4">
+          {/*
+           * 图标块用「玻璃上的玻璃」：比卡片再亮一档、带内高光，
+           * 让每节的开头有一个明确的视觉锚点，而不是一排同质化文字。
+           */}
+          <span
+            className={cn(
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]',
+              'border border-white/60 bg-card/50 text-accent backdrop-blur-md',
+              'shadow-[inset_0_1px_0_rgb(255_255_255/0.9),inset_0_-6px_10px_-8px_rgb(16_24_40/0.35),0_2px_5px_-2px_rgb(16_24_40/0.12)]',
+              'dark:border-white/12 dark:bg-white/[0.07]',
+              'dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.14),inset_0_-6px_10px_-8px_rgb(0_0_0/0.6),0_2px_5px_-2px_rgb(0_0_0/0.4)]',
+            )}
+          >
             <Icon className="h-4 w-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <h2 className="text-sm leading-5 font-semibold text-foreground">{title}</h2>
-              {badge}
-            </div>
+            <h2 className="text-md leading-5 font-semibold tracking-tight text-foreground">{title}</h2>
             {description && (
-              <p className="mt-1 text-2xs leading-4 text-muted-foreground">{description}</p>
+              <p className="mt-1 max-w-[62ch] text-2xs leading-4 text-muted-foreground">{description}</p>
             )}
           </div>
+          {badge && <div className="hidden shrink-0 sm:block">{badge}</div>}
         </header>
-        <div className="divide-y divide-border/60 border-t border-border/60">{children}</div>
+        {/*
+         * 行容器做一层「内凹」：半透明白/黑底 + 内阴影，
+         * 视觉上把字段收进卡片内部，而不是让 30 行文字平铺在同一张玻璃上。
+         */}
+        <div
+          className={cn(
+            'mk-pane-rows divide-y divide-border/45 border-t border-border/45',
+          )}
+        >
+          {children}
+        </div>
         {footer && (
-          <div className="border-t border-border/60 bg-muted/25 px-5 py-3">{footer}</div>
+          <div className="border-t border-border/45 bg-muted/25 px-5 py-3">{footer}</div>
         )}
       </section>
     </SectionMatchContext.Provider>

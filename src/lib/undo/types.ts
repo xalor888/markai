@@ -112,10 +112,40 @@ export interface UndoPoint {
   interrupted?: boolean;
 }
 
+/**
+ * 撤销 notice 的级别。
+ *
+ * - `info`：正常保留策略的副产物（例如超过 10 步后滚掉最旧一步）。
+ *   写进「撤销历史」面板即可，**不主动弹通知**——那不是错误，用户也没法处理。
+ * - `warn`：用户真的失去了回退能力（单次操作过大没留下撤销点、写盘失败、
+ *   上一轮被中断且可能少还原几条）。这种才值得打断一次。
+ */
+export type UndoNoticeKind = 'info' | 'warn';
+
+/**
+ * 一条撤销提示的完整内容。
+ *
+ * `title` 说的是**后果**（「这一步无法撤销」），不是「撤销记录有变更」这种
+ * 只有实现者才关心的说法——用户看到标题就该知道要不要停下来看正文。
+ */
+export interface UndoNotice {
+  title: string;
+  text: string;
+  /** 产生时间：同一条提示只打扰一次，撤销别的步骤也不会把它刷新成"新"的 */
+  at: number;
+  kind: UndoNoticeKind;
+}
+
 /** undo:list 的结果 */
 export interface UndoListResult {
   /** 新的在前 */
   points: UndoPoint[];
+  /** 最近一次落盘说明（裁剪 / 失败），面板常驻展示 */
+  notice?: string;
+  /** 提示标题（后果），toast 用它，而不是"撤销记录有变更" */
+  noticeTitle?: string;
+  noticeAt?: number;
+  noticeKind?: UndoNoticeKind;
 }
 
 /** undo:apply 的结果（成功与失败都必须如实上报） */

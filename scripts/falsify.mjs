@@ -105,8 +105,8 @@ const cases = [
   {
     name: '收尾时正式写入失败仍清掉 pending（唯一快照被删，改动再也撤不了）',
     file: 'src/lib/undo/recorder.ts',
-    from: '  const written = await writeUndoPoints(trim.kept, notice, state.terminalRunIds);\n  if (!written.ok) {',
-    to: '  const written = await writeUndoPoints(trim.kept, notice, state.terminalRunIds);\n  if (false) {',
+    from: '  if (!written.ok) {\n    // 正式点没落盘',
+    to: '  if (false) {\n    // 正式点没落盘',
     expectFail: ['收尾时正式写入失败：pending 必须保留', '收尾时正式写入失败不得声称'],
   },
   {
@@ -722,14 +722,21 @@ const cases = [
     file: 'src/stores/aiStore.ts',
     from: '        undoNotice: res.notice ?? null,',
     to: '        undoNotice: null,',
-    expectFail: ['notice 会呈现给用户'],
+    expectFail: ['撤销提示不弹通知，只交给面板'],
   },
   {
-    name: '同一条 notice 反复打扰（不去重）',
+    name: '撤销提示又开始弹通知（用户说的"每次打开都弹"）',
     file: 'src/stores/aiStore.ts',
-    from: '      if (res.notice && res.noticeAt && res.noticeAt !== prevAt) {',
-    to: '      if (res.notice) {',
-    expectFail: ['同一条 notice 不重复打扰'],
+    from: '        undoNoticeKind: res.noticeKind ?? \'info\',\n        undoUnknown: false,\n      });',
+    to: '        undoNoticeKind: res.noticeKind ?? \'info\',\n        undoUnknown: false,\n      });\n      if (res.notice) pushToast(res.noticeTitle ?? \'这一步无法撤销\', { description: res.notice, variant: \'destructive\' });',
+    expectFail: ['撤销提示不弹通知，只交给面板'],
+  },
+  {
+    name: '旧的故障警告一直挂着（写盘早就恢复了还在说"无法撤销"）',
+    file: 'src/lib/undo/recorder.ts',
+    from: "  const notice = freshNotice || (state.noticeKind === 'info' ? state.notice : undefined);",
+    to: '  const notice = freshNotice || state.notice;',
+    expectFail: ['写盘恢复后不再挂着上一次失败的警告'],
   },
   {
     name: '删除不再记子树快照（回到"删除不可逆"）',

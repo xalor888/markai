@@ -472,7 +472,9 @@ async function handleOneShot(msg: OneShotInbound): Promise<OneShotOutbound> {
         type: 'undo:list:result',
         points: state.points,
         ...(state.notice ? { notice: state.notice } : {}),
+        ...(state.noticeTitle ? { noticeTitle: state.noticeTitle } : {}),
         ...(state.noticeAt ? { noticeAt: state.noticeAt } : {}),
+        ...(state.noticeKind ? { noticeKind: state.noticeKind } : {}),
       };
     }
 

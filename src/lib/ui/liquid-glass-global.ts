@@ -14,7 +14,15 @@
 let installed = false;
 
 /** v2 类与其旧别名（旧类名在其它分支仍被引用，必须继续响应指针） */
-const GLASS_SELECTOR = '.markai-glass-liquid, .mk-glass-2';
+const GLASS_SELECTOR = '.markai-glass-liquid, .mk-glass-2, .mk-pane';
+/**
+ * 预算只数**浮层**。
+ *
+ * 设置页把外壳、侧栏和每张分区卡都做成了 `.mk-pane`，它们是常驻布局，
+ * 不是同时打开的浮层。把 14 个 pane 算进预算会让设置页一打开就降级成实心，
+ * 恰好把这次重做的东西全关掉。指针反光仍然覆盖 `.mk-pane`。
+ */
+const GLASS_BUDGET_SELECTOR = '.markai-glass-liquid, .mk-glass-2';
 /** 同时打开的玻璃浮层超过这个数就降级：多层 backdrop 叠加在中低端机上是可见卡顿 */
 const GLASS_BUDGET = 3;
 
@@ -55,7 +63,7 @@ function installGlassBudget(): () => void {
   const flush = () => {
     timer = null;
     const root = document.documentElement;
-    const count = document.querySelectorAll(GLASS_SELECTOR).length;
+    const count = document.querySelectorAll(GLASS_BUDGET_SELECTOR).length;
     if (count > GLASS_BUDGET) root.dataset.glassBudget = 'low';
     else delete root.dataset.glassBudget;
   };

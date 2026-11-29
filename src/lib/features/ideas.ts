@@ -19,6 +19,10 @@ export type IdeaKind =
   | 'empty-folder'
   /** 单域名过度聚集 */
   | 'cluster'
+  /** 嵌套太深（4 层以上），翻半天才找得到 */
+  | 'deep'
+  /** 单个文件夹塞得太满 */
+  | 'crowded'
   /** 断链/死链 */
   | 'broken'
   /** 未分类（根级散落） */

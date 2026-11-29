@@ -16,10 +16,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
 import {
+  ACCENT_CUSTOM_ID,
   ACCENT_PRESETS,
   BACKGROUND_OPTIONS,
   MOTION_OPTIONS,
+  THEME_PRESETS,
   isSafeImageUrl,
+  normalizeHexColor,
   useAppearanceStore,
   type BackgroundKind,
 } from '@/stores/appearanceStore';
@@ -43,6 +46,7 @@ function optionClass(selected: boolean): string {
 
 export function AppearanceSettingsSection() {
   const accent = useAppearanceStore((s) => s.accent);
+  const accentCustom = useAppearanceStore((s) => s.accentCustom);
   const background = useAppearanceStore((s) => s.background);
   const backgroundImage = useAppearanceStore((s) => s.backgroundImage);
   const backgroundDim = useAppearanceStore((s) => s.backgroundDim);
@@ -61,6 +65,15 @@ export function AppearanceSettingsSection() {
   const [imageUrl, setImageUrl] = useState('');
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
+  const [hexDraft, setHexDraft] = useState(accentCustom);
+
+  useEffect(() => setHexDraft(accentCustom), [accentCustom]);
+
+  const applyHex = (raw: string) => {
+    const next = normalizeHexColor(raw, accentCustom);
+    setHexDraft(next);
+    void update({ accent: ACCENT_CUSTOM_ID, accentCustom: next });
+  };
 
   useEffect(() => {
     if (!loaded) void load();
@@ -153,38 +166,48 @@ export function AppearanceSettingsSection() {
         label="界面主题"
         keywords="主题 外观 theme dark light 系统"
         wide
-        hint="跟随系统的深浅模式自动切换。"
+        hint="深浅模式。选「跟随系统」就随系统切换。"
       >
         <ThemeCards />
       </SettingRow>
 
       <SettingRow
-        label="强调色"
-        keywords="强调色 主题色 accent 颜色 色板"
+        label="整套主题"
+        keywords="主题 预设 theme preset 一键 配色"
         wide
-        hint="用于按钮、选中态和焦点环。成功与危险色不随之改变。"
+        hint="一次换好强调色和背景，之后还能单独调。"
       >
-        <div role="radiogroup" aria-label="强调色" className="flex flex-wrap gap-1.5">
-          {ACCENT_PRESETS.map((preset) => {
-            const selected = accent === preset.id;
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {THEME_PRESETS.map((preset) => {
+            const selected = accent === preset.accent && background === preset.background;
             return (
               <button
                 key={preset.id}
                 type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-label={`强调色：${preset.label}`}
-                data-testid={`accent-${preset.id}`}
-                onClick={() => void update({ accent: preset.id })}
-                className={cn(optionClass(selected), 'mk-press pl-1.5')}
+                aria-pressed={selected}
+                aria-label={`主题：${preset.label}`}
+                data-testid={`theme-${preset.id}`}
+                onClick={() =>
+                  void update({
+                    accent: preset.accent,
+                    background: preset.background,
+                    glass: preset.glass,
+                  })
+                }
+                className={cn(optionClass(selected), 'mk-press flex-col gap-1 py-2')}
               >
                 <span
                   aria-hidden="true"
-                  className="h-3 w-3 rounded-full ring-1 ring-black/10"
-                  style={{ background: preset.swatch }}
+                  className="h-4 w-10 rounded-full ring-1 ring-black/10"
+                  style={{
+                    background: `linear-gradient(90deg, ${
+                      ACCENT_PRESETS.find((p) => p.id === preset.accent)?.swatch ?? '#4f46e5'
+                    } 0 55%, color-mix(in srgb, ${
+                      ACCENT_PRESETS.find((p) => p.id === preset.accent)?.swatch ?? '#4f46e5'
+                    } 18%, #ffffff) 55% 100%)`,
+                  }}
                 />
                 {preset.label}
-                {selected && <Check className="h-3 w-3" />}
               </button>
             );
           })}
@@ -192,10 +215,92 @@ export function AppearanceSettingsSection() {
       </SettingRow>
 
       <SettingRow
+        label="强调色"
+        keywords="强调色 主题色 accent 颜色 色板"
+        wide
+        hint="按钮、选中态和焦点环用这个色。成功/危险色不受影响。"
+      >
+        <div className="space-y-2">
+          <div role="radiogroup" aria-label="强调色" className="flex flex-wrap gap-1.5">
+            {ACCENT_PRESETS.map((preset) => {
+              const selected = accent === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={`强调色：${preset.label}`}
+                  data-testid={`accent-${preset.id}`}
+                  onClick={() => void update({ accent: preset.id })}
+                  className={cn(optionClass(selected), 'mk-press pl-1.5')}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-3 w-3 rounded-full ring-1 ring-black/10"
+                    style={{ background: preset.swatch }}
+                  />
+                  {preset.label}
+                  {selected && <Check className="h-3 w-3" />}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={accent === ACCENT_CUSTOM_ID}
+              aria-label="强调色：自定义"
+              data-testid="color-custom"
+              onClick={() => void update({ accent: ACCENT_CUSTOM_ID })}
+              className={cn(optionClass(accent === ACCENT_CUSTOM_ID), 'mk-press pl-1.5')}
+            >
+              <span
+                aria-hidden="true"
+                className="h-3 w-3 rounded-full ring-1 ring-black/10"
+                style={{
+                  background: 'linear-gradient(135deg, #f59e0b, #16a34a 50%, #0891b2)',
+                }}
+              />
+              自定义
+              {accent === ACCENT_CUSTOM_ID && <Check className="h-3 w-3" />}
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="color"
+              aria-label="取色器"
+              data-testid="color-picker"
+              value={normalizeHexColor(hexDraft)}
+              onChange={(e) => applyHex(e.target.value)}
+              className="h-7 w-9 cursor-pointer rounded-sm border border-border bg-card p-0.5"
+            />
+            <Input
+              value={hexDraft}
+              aria-label="强调色十六进制值"
+              data-testid="color-hex"
+              spellCheck={false}
+              maxLength={7}
+              placeholder="#4f46e5"
+              onChange={(e) => setHexDraft(e.target.value)}
+              onBlur={() => applyHex(hexDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  applyHex(hexDraft);
+                }
+              }}
+              className="w-28 font-mono"
+            />
+            <span className="text-2xs text-muted-foreground">粘贴任意 #rrggbb</span>
+          </div>
+        </div>
+      </SettingRow>
+
+      <SettingRow
         label="背景"
         keywords="背景 壁纸 极光 网格 图片 background wallpaper"
         wide
-        hint="自定义图片会压缩到长边 1920px、800KB 以内。"
+        hint="图片会压到长边 1920px、800KB 以内再保存。"
       >
         <div role="radiogroup" aria-label="背景样式" className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
           {BACKGROUND_OPTIONS.map((opt) => {

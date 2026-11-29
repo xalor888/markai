@@ -14,7 +14,7 @@
 import type { AIConfig } from '@/lib/ai/types';
 import type { Idea, IdeaInput, IdeaKind } from '@/lib/features/ideas';
 import { chatCompletion } from '@/lib/ai/client';
-import { generateRuleIdeas } from './rules';
+import { buildLibraryProfile, generateRuleIdeas } from './rules';
 
 /** 发给模型的样本标题上限：再多就是变相把库发出去 */
 export const MODEL_SAMPLE_LIMIT = 30;
@@ -26,6 +26,8 @@ const ALLOWED_KINDS: readonly IdeaKind[] = [
   'duplicate',
   'empty-folder',
   'cluster',
+  'deep',
+  'crowded',
   'broken',
   'unfiled',
   'insight',
@@ -167,17 +169,50 @@ export async function generateModelIdeas(
   const ruleSummary = ruleIdeas.map((i) => `- ${i.title}`).join('\n') || '（规则层没有发现问题）';
   const titles = sampleTitles(input.roots);
   const habits = input.habits.slice(0, 5).join('\n') || '（无）';
+  const profile = buildLibraryProfile(input.roots, now);
+
+  /*
+   * 给模型的是一份**可核对的画像**，不是"你自己去数"。
+   *
+   * 早先只给了总数 + 30 条标题 + 规则结论，模型只能说"看起来你收藏了很多设计类内容"——
+   * 正确的废话。把文件夹容量、域名分布、库有多久没动过一起给它，
+   * 它才能说出"你的设计夹 180 条快装不下、而且最近 60 天没加过东西"这种
+   * 只有真的观察过这个库才说得出的建议。所有数字都来自本地统计，模型编不了。
+   */
+  const topFolders =
+    profile.topFolders.map((f) => `${f.title}（${f.count} 条）`).join('、') || '（无）';
+  const topDomains =
+    profile.topDomains.map((d) => `${d.host}（${d.count} 条）`).join('、') || '（无）';
+  const dormancy =
+    profile.daysSinceAdded === null
+      ? '没有可用的收藏时间'
+      : profile.daysSinceAdded >= 45
+        ? `最近 ${profile.daysSinceAdded} 天没有新增书签`
+        : `最近 7 天新增 ${profile.added7d} 条`;
 
   const prompt = [
-    '你是书签库的整理助手。根据下面的聚合信息，提出最多 3 条**具体可执行**的整理建议。',
+    '你是这个人的书签管家，长期替他照看这个库。根据下面的**真实统计**，提出最多 3 条具体的整理建议。',
     '',
-    `书签总数：${total}`,
-    `规则层已发现：\n${ruleSummary}`,
-    `用户习惯：\n${habits}`,
-    `样本标题（最多 ${MODEL_SAMPLE_LIMIT} 条）：\n${titles.map((t) => `- ${t}`).join('\n')}`,
+    '要求：',
+    '1. 每条建议必须指向具体的东西（哪个文件夹、哪类书签），不要写"建议定期整理"这种正确的废话；',
+    '2. count 只能引用下面给出的数字，不许自己估；',
+    '3. 不要重复「规则层已发现」里已经说过的内容——那几条用户已经看到了；',
+    '4. 优先提"这个人自己的习惯"相关的：他的主力站点、他最满的文件夹、他多久没动过库。',
     '',
-    '只输出 JSON 数组，每项字段：kind（stale/duplicate/empty-folder/cluster/broken/unfiled/insight）、',
-    'title、body、prompt、count（可选，必须是真实可核对的数字）。不要输出解释文字。',
+    '── 库的画像 ──',
+    `书签 ${profile.total} 条，文件夹 ${profile.folders} 个，空文件夹 ${profile.emptyFolders} 个`,
+    `重复多出 ${profile.duplicateExtra} 条，一年以上没打开 ${profile.staleCount} 条`,
+    `藏在 4 层以下 ${profile.deepCount} 条，直接躺在根下 ${profile.unfiledCount} 条`,
+    `最满的文件夹：${topFolders}`,
+    `收藏最多的站点：${topDomains}`,
+    `活跃度：${dormancy}`,
+    '',
+    `── 规则层已发现（不要重复）──\n${ruleSummary}`,
+    `── 用户写下的习惯 ──\n${habits}`,
+    `── 样本标题（最多 ${MODEL_SAMPLE_LIMIT} 条，只用于判断主题，不要逐条复述）──\n${titles.map((t) => `- ${t}`).join('\n')}`,
+    '',
+    '只输出 JSON 数组，每项字段：kind（stale/duplicate/empty-folder/cluster/deep/crowded/broken/unfiled/insight）、',
+    'title、body、prompt、count（可选，必须来自上面的数字）。不要输出解释文字。',
   ].join('\n');
 
   try {

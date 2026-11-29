@@ -28,6 +28,7 @@ import {
   APPEARANCE_DEFAULT,
   applyAppearance,
   normalizeAppearance,
+  normalizeHexColor,
 } from '../src/stores/appearanceStore';
 import { dataUrlByteLength, fitWithin } from '../src/lib/ui/image-upload';
 import { AA_NORMAL, composite, contrastRatio, parseCssColor, parseHex } from '../src/lib/ui/contrast';
@@ -422,6 +423,25 @@ async function main() {
       });
       assert.equal(badImage.background, 'aurora');
       assert.equal(badImage.backgroundImage, '');
+    });
+
+    ok('自定义强调色：hex 规范化 + 写进 --mk-accent-custom', () => {
+      assert.equal(normalizeHexColor('#ABC'), '#aabbcc');
+      assert.equal(normalizeHexColor(' #12Ff00 '), '#12ff00');
+      assert.equal(normalizeHexColor('red', '#000000'), '#000000');
+      assert.equal(normalizeHexColor(undefined), APPEARANCE_DEFAULT.accentCustom);
+
+      const custom = normalizeAppearance({ accent: 'custom', accentCustom: '#0a84ff' });
+      assert.equal(custom.accent, 'custom');
+      assert.equal(custom.accentCustom, '#0a84ff');
+      // 非法色值回落默认，但 accent 仍是 custom，不会悄悄换回预设
+      assert.equal(normalizeAppearance({ accent: 'custom', accentCustom: 'javascript:x' }).accentCustom,
+        APPEARANCE_DEFAULT.accentCustom);
+
+      props.clear();
+      applyAppearance(custom);
+      assert.equal(fakeRoot.dataset.accent, 'custom');
+      assert.equal(props.get('--mk-accent-custom'), '#0a84ff');
     });
 
     ok('图片压缩的纯函数：长边约束与字节数换算', () => {

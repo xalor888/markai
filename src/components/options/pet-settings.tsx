@@ -52,12 +52,6 @@ export function PetSettingsSection() {
       title="宠物"
       description="宠物显示在完整页和侧边栏角落，会随状态换表情。"
       keywords="宠物 精灵 pet 动画 表情 眼睛 跟随 碎碎念 陪伴"
-      badge={<span className="text-2xs text-muted-foreground">内联 SVG</span>}
-      footer={
-        <span className="text-2xs text-muted-foreground">
-          造型为内联 SVG，不加载图片，深色主题自动换配色。
-        </span>
-      }
     >
       <SettingRow
         label="预览"
@@ -65,7 +59,7 @@ export function PetSettingsSection() {
         wide
         hint={
           enabled
-            ? '每 2 秒切换一次。实际页面里由输入、回复、工具调用和待删确认触发。'
+            ? '实际使用中由输入、回复、工具调用和待删确认切换。'
             : '宠物已隐藏，打开下方开关即可显示。'
         }
       >

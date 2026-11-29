@@ -93,6 +93,10 @@ interface AIState {
   undoPoints: UndoPoint[];
   /** 撤销记录的如实提示（裁剪/写入失败）；noticeAt 变化时 UI 提示一次 */
   undoNotice: string | null;
+  /** 提示标题：说后果（「这一步无法撤销」），不是「撤销记录有变更」 */
+  undoNoticeTitle: string | null;
+  /** notice 级别：info 只进面板，warn 才弹 toast */
+  undoNoticeKind: 'info' | 'warn';
   /** 最近一次对话落盘失败的如实说明（null = 没有失败）；at 稳定，界面只提示一次 */
   persistError: { message: string; at: number } | null;
   /** 撤销记录读取失败（状态未知）：界面不得把它显示成「没有可撤销的操作」 */
@@ -353,6 +357,8 @@ export const useAIStore = create<AIState>((set, get) => ({
   pendingDeletions: [],
   undoPoints: [],
   undoNotice: null,
+  undoNoticeTitle: null,
+  undoNoticeKind: 'info',
   persistError: null,
   undoUnknown: false,
       pendingPlan: null,
@@ -1075,17 +1081,25 @@ export const useAIStore = create<AIState>((set, get) => ({
         set({ undoPoints: [], undoNotice: null, undoNoticeAt: null, undoUnknown: true });
         return;
       }
-      const prevAt = get().undoNoticeAt;
       set({
         undoPoints: res.points,
         undoNotice: res.notice ?? null,
+        undoNoticeTitle: res.noticeTitle ?? null,
         undoNoticeAt: res.noticeAt ?? null,
+        undoNoticeKind: res.noticeKind ?? 'info',
         undoUnknown: false,
       });
-      // noticeAt 变了才提示：同一条提示不重复打扰
-      if (res.notice && res.noticeAt && res.noticeAt !== prevAt) {
-        pushToast('撤销记录有变更', { description: res.notice, variant: 'destructive' });
-      }
+      /*
+       * 撤销提示**不再弹通知**。
+       *
+       * 用户的原话是「撤销记录为什么要提醒啊」——撤销历史是每做一步都会写一条的
+       * 后台账本，它的保留策略（超过 10 步滚掉最旧一条）属于实现细节，不是事件。
+       * 原来那条 toast 在每次打开设置页/书签页时都会重现一次，即使什么都做错，
+       * 结果就是"每次打开都弹"，把真正需要打断的失败也一起贬值了。
+       *
+       * 现在提示只挂在「撤销历史」面板里：用户主动去看时才出现，且是常驻文本，
+       * 不是几秒就消失的 toast。
+       */
     } catch {
       // SW 已回收、消息通道失败等：状态未知。列表可以是空的，但必须带 unknown 标记，
       // 让面板说"读取失败"而不是"没有可撤销的操作"。

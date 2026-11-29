@@ -32,6 +32,26 @@ export function Dialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const presence = usePresence(open);
 
+  /*
+   * 告诉全局"有模态开着"。
+   *
+   * toast 是 `z-[100]`、对话框是 `z-50`，所以 toast 永远压在对话框上面。
+   * 面板较矮时它会正好盖住底部那排按钮（截图里「看看这个库 / 刷新 / 关闭」被挡）。
+   * 用计数器而不是布尔值：Dialog 可以嵌套（确认框套在面板上），
+   * 布尔值会在内层关闭时提前清掉，外层又变回被遮住。
+   */
+  useEffect(() => {
+    if (!open) return;
+    const root = document.documentElement;
+    const next = Number(root.dataset.mkDialogCount ?? '0') + 1;
+    root.dataset.mkDialogCount = String(next);
+    return () => {
+      const left = Math.max(0, Number(root.dataset.mkDialogCount ?? '1') - 1);
+      if (left === 0) delete root.dataset.mkDialogCount;
+      else root.dataset.mkDialogCount = String(left);
+    };
+  }, [open]);
+
   // Esc 关闭 + 锁定背景滚动 + 打开聚焦面板 + 关闭还原焦点（原生对话框行为）
   useEffect(() => {
     if (!open) return;

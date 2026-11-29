@@ -15,8 +15,12 @@
   /* 助手气泡底色：介于 card(#fff) 与 muted(#eef1f5) 之间的一档，
      用半透明 opacity 在深色模式下几乎看不出来，所以单独给一个实心 token */
   --color-bubble: #f2f4f8;
-  /* 小字号（11~12px）需要比 #64748b 更高的对比才不显脏 */
-  --color-muted-foreground: #5a6572;
+  /* 小字号（11~12px）需要比 #64748b 更高的对比才不显脏。
+     取值按「玻璃卡片最透时仍达 AA」校准：设置页的卡片是半透明的，
+     沿用实心白卡上的 #5a6572 会在透底时掉到 4.3:1。
+     设置页舞台现在有较饱和的色块（紫 90%），卡片 80% 时 #525c69 只剩 4.7:1，
+     再往下压到 #484f5b 才在 0.8 卡片上留出 5.7:1 的余量。 */
+  --color-muted-foreground: #3f4753;
   --color-border: #e4e8ee;
   --color-input: #c8d0da;
   --color-ring: #4f46e5;
@@ -99,7 +103,8 @@
   --mk-glass-tint: #f0f4fb;
   --mk-edge-light: rgb(255 255 255 / 0.9);
   --mk-edge-cool: rgb(118 168 255 / 0.5);
-  --mk-edge-warm: rgb(255 196 140 / 0.42);
+  /* 暖色只留一丝：之前 42% 的琥珀在白色玻璃边上会显成一条土黄色描边 */
+  --mk-edge-warm: rgb(255 214 170 / 0.18);
   --mk-edge-dark: rgb(16 24 40 / 0.14);
 
   /* ── 动效 token ──
@@ -1307,6 +1312,23 @@
   transition: transform var(--mk-dur-3) var(--mk-ease-spring);
 }
 
+/*
+ * 模态开着时把 toast 挪到右上角。
+ *
+ * toast 是 z-[100]、对话框是 z-50，层级上 toast 必然在对话框之上；
+ * 对话框居中且宽度有限，底部居中的 toast 会正好盖住面板的底部按钮
+ * （「看看这个库 / 刷新 / 关闭」被挡住，用户点不到）。
+ * 右上角是对话框外的空白区，既看得见提示，又不压任何控件。
+ */
+:root[data-mk-dialog-count] .mk-toast-viewport {
+  top: 1rem;
+  bottom: auto;
+  right: 1rem;
+  left: auto;
+  transform: none;
+  align-items: flex-end;
+}
+
 
 /* 不支持 backdrop-filter 时退回实心：宁可没有玻璃感，也不能让文字压在透底上 */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -1316,4 +1338,750 @@
     background: var(--color-card);
     box-shadow: var(--shadow-lg);
   }
+}
+
+/* ── 设置页舞台与玻璃（.mk-stage / .mk-pane）──
+ *
+ * 设置页以前是「白底 + 白卡片 + 1px 边框」：玻璃只挂在弹层上，
+ * 页面上根本没有可折射的内容，所以那套液态玻璃在设置页等于不存在。
+ *
+ * 这一版按「一张桌子 + 几块玻璃板」来搭：
+ *   ① .mk-stage       ：桌面。冷色天光 + 中尺度色团 + 点阵 + 两道玻璃环；
+ *   ② .mk-pane        ：玻璃板。底色 + 主模糊 + 顶面高光 + 噪点；
+ *   ③ .mk-pane::before：conic 四向厚边（上亮 / 下暗 / 左冷 / 右暖）；
+ *   ④ .mk-pane::after ：镜面反光，固定斜向光带 + 跟随指针的光斑。
+ *
+ * 三条踩过的坑，别再走回头路：
+ *  1. 玻璃显不显形，取决于**背后有没有东西**，不是把面板调得更透明。
+ *     桌面必须比玻璃深一档、并且有和卡片同量级的颜色起伏，否则合成后两块都是 245。
+ *  2. 大面积玻璃不能用高饱和：`saturate(2.5)` 在弹层上提气色，铺满 860px 会把
+ *     淡蓝放大成青绿，整页像换了个主题皮肤。这里压到 1.18。
+ *  3. 桌面不吃 `--color-accent`：强调色可切换，桌面跟着变会让同一套玻璃在不同
+ *     主题下气质完全不同；靛蓝铺满还会发紫（零紫铁律）。
+ */
+.mk-stage {
+  position: relative;
+  isolation: isolate;
+  /*
+   * 装饰环是故意画到画布外的（右上 -190px、左下 -250px）。不裁剪的话它们会把
+   * 文档撑高 250px，页面因此可以往下滚，滚到底就露出舞台外的纯色底——
+   * 截图里那条白边就是这么来的。用 clip 而不是 hidden：clip 不建滚动容器，
+   * 内部 sticky 页头仍然跟着 .mk-pane-scroll 走。
+   */
+  overflow: clip;
+  /* 透明：外观层的极光/图片必须能透上来 */
+  background-color: transparent;
+}
+
+/* 桌面：冷色天光 + 四角色场 + 中尺度色团 + 冷灰底 */
+.mk-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background-image:
+    /* 四角天光：左上钢蓝、右上青、右下灰绿、左下石板灰 */
+    radial-gradient(72% 64% at 0% -8%, color-mix(in srgb, #5d8fc4 62%, transparent), transparent 62%),
+    radial-gradient(60% 56% at 104% 0%, color-mix(in srgb, #6fb5bb 54%, transparent), transparent 60%),
+    radial-gradient(68% 62% at 98% 106%, color-mix(in srgb, #7fb3a9 44%, transparent), transparent 64%),
+    radial-gradient(56% 54% at -6% 102%, color-mix(in srgb, #7590b4 50%, transparent), transparent 62%),
+    /*
+     * 中尺度色团（约 260px）。
+     *
+     * 上面几层是"整页级"的色场，跨一张卡片几乎没有明暗变化，玻璃压在哪儿都一样，
+     * 看上去就还是一块平板。玻璃要显形，背后必须有**和卡片同量级**的颜色起伏：
+     * 这几个色团直径与卡片接近，模糊后正好在卡面上留下一片偏蓝、一片偏青的过渡，
+     * 边缘的高光才有东西可对比。软边（无硬停）保证缝隙里不会露出半截圆。
+     */
+    radial-gradient(circle 300px at 38% 20%, color-mix(in srgb, #2f6aa8 46%, transparent), transparent 100%),
+    radial-gradient(circle 260px at 78% 52%, color-mix(in srgb, #2f7f88 38%, transparent), transparent 100%),
+    radial-gradient(circle 290px at 24% 76%, color-mix(in srgb, #3a5f92 40%, transparent), transparent 100%),
+    radial-gradient(circle 320px at 64% 104%, color-mix(in srgb, #3b7d73 34%, transparent), transparent 100%),
+    /* 一块压暗的"桌角"：让面板下沿有暗部可压，玻璃的厚度才看得出来 */
+    radial-gradient(46% 40% at 92% 78%, color-mix(in srgb, #40597a 30%, transparent), transparent 100%),
+    /*
+     * 底色必须比玻璃**明显深一档**：玻璃面板是 40%~70% 的白，如果桌面本身已经
+     * 接近白（#f1f4f9），合成后两块都是 245——玻璃就消失了，只剩描边。
+     */
+    linear-gradient(156deg, #b6c7da 0%, #cddced 36%, #bfd4d3 68%, #aebfce 100%);
+  filter: saturate(1.06);
+  animation: mk-stage-drift 84s ease-in-out infinite alternate;
+}
+
+/*
+ * 高频纹理：玻璃下被糊成柔雾，缝隙里仍是清晰的点阵。
+ *
+ * 这是"折射"最便宜也最有效的证据——同一处纹理，隔着玻璃与不隔着玻璃
+ * 清晰度完全不同，肉眼立刻能分辨出前面有一层介质。
+ * 点阵间距 20px：太密会糊成灰，太疏在 32px 模糊下会整片消失。
+ */
+.mk-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.55;
+  background-image:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, #0f172a 24%, transparent) 1px, transparent 1.7px),
+    repeating-linear-gradient(
+      112deg,
+      transparent 0 132px,
+      color-mix(in srgb, #0f172a 6%, transparent) 132px 133px,
+      transparent 133px 264px
+    );
+  background-size: 20px 20px, auto;
+  -webkit-mask-image: radial-gradient(132% 124% at 44% 34%, #000 20%, transparent 94%);
+  mask-image: radial-gradient(132% 124% at 44% 34%, #000 20%, transparent 94%);
+}
+
+@keyframes mk-stage-drift {
+  from {
+    background-position: 0% 0%;
+  }
+  to {
+    background-position: 78% 46%;
+  }
+}
+
+/* 桌面上的实体装饰：两枚清晰的玻璃环。
+   光斑是软的，模糊后只剩一片颜色；环有硬边，透过玻璃能看见边缘被拉开，
+   这才是"折射"的视觉证据。 */
+.mk-stage-ring {
+  position: absolute;
+  top: -190px;
+  right: -120px;
+  z-index: -1;
+  width: 720px;
+  height: 720px;
+  border-radius: 50%;
+  border: 2.5px solid color-mix(in srgb, var(--color-card) 88%, transparent);
+  box-shadow:
+    0 0 0 26px color-mix(in srgb, var(--color-card) 20%, transparent),
+    0 0 0 27.5px color-mix(in srgb, var(--color-card) 58%, transparent),
+    0 0 0 78px color-mix(in srgb, var(--color-card) 7%, transparent),
+    inset 0 0 150px color-mix(in srgb, #0284c7 20%, transparent);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+/* 左下第二枚环：两枚不同半径的环叠在一起，玻璃从它们中间穿过时
+   边缘会被拉开成两段弧——这是"折射"最直观的证据。 */
+.mk-stage-ring-2 {
+  top: auto;
+  right: auto;
+  bottom: -250px;
+  left: -190px;
+  width: 560px;
+  height: 560px;
+  border-color: color-mix(in srgb, var(--color-card) 60%, transparent);
+  box-shadow:
+    0 0 0 18px color-mix(in srgb, var(--color-card) 12%, transparent),
+    0 0 0 19px color-mix(in srgb, var(--color-card) 42%, transparent),
+    inset 0 0 120px color-mix(in srgb, #0e7490 22%, transparent);
+  opacity: 0.65;
+}
+
+/*
+ * 一条斜向光带：把"玻璃面"和"玻璃后"分开。
+ *
+ * 早先是硬边矩形 + blur(20px)，玻璃缝隙处会露出两道笔直的斜切边，
+ * 看起来像玻璃被撕开一块。现在把模糊加大、左右两端用 mask 渐隐，
+ * 光带只剩中间一段柔和亮区，穿过缝隙时不会留下刀口。
+ */
+.mk-stage-beam {
+  position: absolute;
+  top: -24%;
+  left: 30%;
+  z-index: -1;
+  width: 24%;
+  height: 150%;
+  transform: rotate(14deg);
+  background: linear-gradient(
+    90deg,
+    transparent 8%,
+    color-mix(in srgb, var(--color-card) 22%, transparent) 36%,
+    color-mix(in srgb, var(--color-card) 38%, transparent) 52%,
+    color-mix(in srgb, var(--color-card) 18%, transparent) 68%,
+    transparent 92%
+  );
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 18%, #000 78%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 18%, #000 78%, transparent);
+  filter: blur(44px);
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+/* 整体柔光：压住光斑最亮处的色阶，不把颜色洗掉 */
+.mk-stage-veil {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-background) 6%, transparent),
+    color-mix(in srgb, var(--color-background) 16%, transparent)
+  );
+}
+
+/*
+ * 深色桌面：同一组色相，浓度砍到四成、整体压暗。
+ * 深色底上如果沿用浅色的 60% 蓝，会亮得像开了个蓝色灯箱，
+ * 反而把深色玻璃衬成一块灰板。这里让光斑"藏在下面"，只有玻璃边缘能擦出一点色。
+ */
+.dark .mk-stage::before {
+  background-image:
+    radial-gradient(70% 62% at 2% -6%, color-mix(in srgb, #1d4ed8 40%, transparent), transparent 64%),
+    radial-gradient(58% 54% at 102% 2%, color-mix(in srgb, #0e7490 34%, transparent), transparent 62%),
+    radial-gradient(66% 60% at 96% 104%, color-mix(in srgb, #0f766e 30%, transparent), transparent 66%),
+    radial-gradient(54% 52% at -4% 100%, color-mix(in srgb, #1e40af 28%, transparent), transparent 64%),
+    radial-gradient(circle 260px at 40% 24%, color-mix(in srgb, #2f6ea8 22%, transparent), transparent 100%),
+    radial-gradient(circle 230px at 76% 56%, color-mix(in srgb, #2b7c84 18%, transparent), transparent 100%),
+    radial-gradient(circle 250px at 28% 78%, color-mix(in srgb, #33557a 18%, transparent), transparent 100%),
+    linear-gradient(158deg, #0a0f16 0%, #0d1520 46%, #0a1518 100%);
+}
+
+.dark .mk-stage::after {
+  opacity: 0.32;
+  background-image:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, #e2e8f0 20%, transparent) 1px, transparent 1.7px),
+    repeating-linear-gradient(
+      112deg,
+      transparent 0 132px,
+      color-mix(in srgb, #e2e8f0 5%, transparent) 132px 133px,
+      transparent 133px 264px
+    );
+}
+
+.dark .mk-stage-ring {
+  opacity: 0.5;
+  border-color: color-mix(in srgb, var(--color-foreground) 26%, transparent);
+  box-shadow:
+    0 0 0 26px color-mix(in srgb, var(--color-foreground) 5%, transparent),
+    0 0 0 27.5px color-mix(in srgb, var(--color-foreground) 14%, transparent),
+    inset 0 0 150px color-mix(in srgb, #38bdf8 22%, transparent);
+}
+
+.dark .mk-stage-ring-2 {
+  opacity: 0.36;
+  border-color: color-mix(in srgb, var(--color-foreground) 18%, transparent);
+}
+
+.dark .mk-stage-beam {
+  opacity: 0.14;
+}
+
+/* ── 玻璃面板 ──
+   三档层次：侧栏（rail）→ 分区卡片（card / hero）→ 页头条（head）。
+   同一档 alpha 会让整页糊成一块；分层后玻璃后面才有"深度"，
+   边缘反光也才有东西可依。 */
+.mk-pane {
+  --mk-pane-alpha: clamp(0.42, calc(0.7 - var(--mk-glass, 0.62) * 0.4), 0.78);
+  --mk-pane-sheen: color-mix(in srgb, var(--liquid-sheen) 92%, transparent);
+  position: relative;
+  isolation: isolate;
+  background-color: color-mix(
+    in srgb,
+    var(--mk-glass-tint) calc(var(--mk-pane-alpha) * 100%),
+    transparent
+  );
+  background-image:
+    var(--liquid-noise),
+    /* 左上角的镜面反射：玻璃厚度的关键，一块平板不会在角上聚这么亮的光 */
+    radial-gradient(
+      130% 96% at 0% 0%,
+      color-mix(in srgb, #fff 26%, transparent),
+      transparent 44%
+    ),
+    /* 顶面主光：只压在最上面一条，玻璃"厚度"的第一来源。
+       以前是 26% 高度满强度白，把卡片上半部整体洗白；收到 12% 并降低浓度。 */
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--liquid-sheen) 82%, transparent),
+      transparent 12%
+    ),
+    /* 斜向折射带：让同一块玻璃的上下两半亮度不同，像一块有曲率的板 */
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, #7dd3fc 10%, transparent) 0%,
+      transparent 28%,
+      color-mix(in srgb, var(--liquid-sheen) 14%, transparent) 56%,
+      transparent 76%,
+      color-mix(in srgb, #5eead4 8%, transparent) 100%
+    );
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 110px 110px, auto, auto, auto;
+  background-blend-mode: overlay, normal, normal, normal;
+  border: 1px solid color-mix(in srgb, var(--glass-border) 72%, transparent);
+  /*
+   * 折射强度。
+   *
+   * 设置页是**大面积**玻璃（一张卡片 860×400），和弹层那种小面积完全不同：
+   * 弹层可以用 saturate(2.5) 让背后的色块更艳，因为面积小、只扫一眼；
+   * 大面积上同样的饱和会把整页的淡蓝放大成青绿，看起来像换了个主题皮肤。
+   * 所以这里把饱和度压回 1.18：只让色相"还认得出来"，不替用户改颜色。
+   * 近场 4px + 远场 32px 两段模糊保留——形变仍然是玻璃的主要证据。
+   */
+  -webkit-backdrop-filter: blur(4px) blur(var(--liquid-blur)) saturate(1.18) brightness(1.05)
+    contrast(1.03);
+  backdrop-filter: blur(4px) blur(var(--liquid-blur)) saturate(1.18) brightness(1.05) contrast(1.03);
+  box-shadow:
+    /* 上沿一道 1.5px 的高光：这是"玻璃有厚度"最直接的信号 */
+    inset 0 1.5px 0 color-mix(in srgb, #fff 78%, transparent),
+    /* 下沿压暗：光线从上往下穿过玻璃，底部必然更暗 */
+    inset 0 -1.5px 0 color-mix(in srgb, #0f172a 10%, transparent),
+    /* 左内侧一圈极淡的反射光，让圆角看起来是被"折"出来的 */
+    inset 1.5px 0 0 color-mix(in srgb, #fff 34%, transparent),
+    /* 边缘透镜：外圈 6px 内微微提亮 + 底部内侧压暗，模拟厚玻璃的折射带 */
+    inset 0 0 0 1px color-mix(in srgb, #fff 16%, transparent),
+    inset 0 26px 40px -34px color-mix(in srgb, var(--liquid-sheen) 95%, transparent),
+    inset 0 -18px 28px -26px color-mix(in srgb, #0f172a 16%, transparent),
+    0 26px 52px -32px rgb(16 24 40 / 0.38),
+    0 3px 6px rgb(16 24 40 / 0.05);
+}
+
+/*
+ * 三块玻璃各自的透明度。
+ *
+ * 之前侧栏 0.67、卡片 0.53、外壳 0.32：外壳那层 32% 的白把后面的光斑又洗了一遍，
+ * 卡片叠在外壳上，最终合成出来接近 #e4e8ee —— 也就是截图里那张"白纸"。
+ * 现在没有外壳了：三块玻璃直接压在舞台上，每块单独承担对比度。
+ *
+ * 三档都用 `clamp()` 给透明度兜底：玻璃滑杆拉满（--mk-glass = 1）时，
+ * 线性公式会把面板压到 30%，11px 次要文字在饱和光斑上就掉到 AA 以下。
+ * 下限是按「最亮的光斑 + 加深后的 muted」反算出来的，
+ * 滑杆仍然有效，只是不会再滑进不可读的区间。
+ */
+
+/* 侧栏：比卡片实一点，导航文字要稳定；但仍能透出底色。 */
+.mk-pane-rail {
+  --mk-pane-alpha: clamp(0.52, calc(0.76 - var(--mk-glass, 0.62) * 0.32), 0.84);
+  background-image:
+    var(--liquid-noise),
+    linear-gradient(180deg, var(--liquid-sheen), transparent 20%),
+    linear-gradient(
+      180deg,
+      transparent 58%,
+      color-mix(in srgb, var(--tag-blue) 6%, transparent) 100%
+    );
+  box-shadow:
+    inset 0 1.5px 0 var(--glass-highlight),
+    inset 0 -1px 0 var(--liquid-edge-bottom),
+    inset 0 0 0 1px color-mix(in srgb, #fff 14%, transparent),
+    0 26px 52px -34px rgb(16 24 40 / 0.42),
+    0 3px 8px rgb(16 24 40 / 0.06);
+}
+
+/* 卡片：正文和控件压在上面，比侧栏再透一档；透底只留在边缘 */
+.mk-pane-card {
+  --mk-pane-alpha: clamp(0.44, calc(0.7 - var(--mk-glass, 0.62) * 0.38), 0.8);
+  border-color: color-mix(in srgb, var(--glass-border) 88%, transparent);
+}
+
+/* 引导卡：强调色只走边缘和光，不铺满整块 */
+.mk-pane-hero {
+  --mk-pane-alpha: clamp(0.46, calc(0.72 - var(--mk-glass, 0.62) * 0.38), 0.82);
+  border-color: color-mix(in srgb, var(--color-accent) 24%, var(--glass-border));
+  background-image:
+    var(--liquid-noise),
+    linear-gradient(180deg, var(--liquid-sheen), transparent 32%),
+    linear-gradient(
+      120deg,
+      color-mix(in srgb, var(--color-accent) 14%, transparent),
+      transparent 56%,
+      color-mix(in srgb, var(--liquid-sheen) 26%, transparent) 100%
+    );
+}
+
+/* 页头：一条细长的玻璃条，比卡片再透一点，滚动时内容从它下面穿过 */
+.mk-pane-head {
+  --mk-pane-alpha: clamp(0.46, calc(0.74 - var(--mk-glass, 0.62) * 0.38), 0.84);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 -1px 0 var(--liquid-edge-bottom),
+    inset 0 0 0 1px color-mix(in srgb, #fff 12%, transparent),
+    0 14px 34px -26px rgb(16 24 40 / 0.42);
+}
+
+/*
+ * 内容区：**不再是玻璃**，只是一块可滚动的透明容器。
+ *
+ * 之前这里是 56% 白的一整张大玻璃，卡片（72% 白）再叠在上面，
+ * 合成后两层白 = 88% 不透明，正好把舞台的光斑全部盖住——
+ * 截图里那片"白纸"就是这么来的。玻璃要看得见，就必须只有**一层**玻璃
+ * 压在舞台上；卡片本身已经是玻璃，容器再糊一层只会把它洗白。
+ */
+.mk-pane-scroll {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 容器既不是玻璃，就不该再画厚边和指针反光 */
+.mk-pane-scroll::before,
+.mk-pane-scroll::after {
+  display: none;
+}
+
+/*
+ * 滚动边缘：顶部/底部各一条 22px 的柔化带。
+ *
+ * 这是 Apple 的 scroll edge effect：内容滚到边上时不是被硬线切断，
+ * 而是逐渐融进背景。用 backdrop 模糊 + mask 渐隐实现，不占布局、不拦截指针。
+ */
+.mk-scroll-edge {
+  position: sticky;
+  z-index: 10;
+  display: block;
+  height: 26px;
+  margin-bottom: -26px;
+  pointer-events: none;
+}
+
+.mk-scroll-edge-top {
+  top: 0;
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-mask-image: linear-gradient(to bottom, #000 26%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 26%, transparent 100%);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--color-background) 46%, transparent),
+    transparent
+  );
+}
+
+.mk-scroll-edge-bottom {
+  bottom: 0;
+  margin-top: -26px;
+  margin-bottom: 0;
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-mask-image: linear-gradient(to top, #000 26%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 26%, transparent 100%);
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--color-background) 46%, transparent),
+    transparent
+  );
+}
+
+.dark .mk-scroll-edge-top {
+  background: linear-gradient(to bottom, color-mix(in srgb, #05080c 52%, transparent), transparent);
+}
+.dark .mk-scroll-edge-bottom {
+  background: linear-gradient(to top, color-mix(in srgb, #05080c 52%, transparent), transparent);
+}
+
+/*
+ * 深色：上面那套 alpha 是按浅色算的。深色底本身明度低，同样的 alpha 会显得更"实"，
+ * 所以这里压得更透一些，让光斑能透上来；文字对比度靠深色底的高明度差保证。
+ */
+.dark .mk-pane-rail {
+  --mk-pane-alpha: clamp(0.48, calc(0.8 - var(--mk-glass, 0.62) * 0.3), 0.88);
+}
+.dark .mk-pane-card {
+  --mk-pane-alpha: clamp(0.42, calc(0.74 - var(--mk-glass, 0.62) * 0.3), 0.84);
+}
+.dark .mk-pane-hero {
+  --mk-pane-alpha: clamp(0.42, calc(0.74 - var(--mk-glass, 0.62) * 0.3), 0.84);
+}
+.dark .mk-pane-head {
+  --mk-pane-alpha: clamp(0.42, calc(0.76 - var(--mk-glass, 0.62) * 0.3), 0.86);
+}
+
+/* 厚边：与 .mk-glass-2 同一套 conic 四向色带，但半径跟随各自圆角 */
+.mk-pane::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    var(--mk-edge-light) 0deg,
+    color-mix(in srgb, var(--mk-edge-warm) 82%, transparent) 78deg,
+    var(--mk-edge-dark) 170deg,
+    color-mix(in srgb, var(--mk-edge-cool) 82%, transparent) 264deg,
+    var(--mk-edge-light) 344deg,
+    var(--mk-edge-light) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+.mk-pane-shell::before {
+  padding: 2px;
+  background: conic-gradient(
+    from 210deg at 50% 50%,
+    var(--mk-edge-light) 0deg,
+    color-mix(in srgb, var(--mk-edge-cool) 90%, transparent) 96deg,
+    var(--mk-edge-dark) 186deg,
+    color-mix(in srgb, var(--mk-edge-warm) 92%, transparent) 276deg,
+    var(--mk-edge-light) 352deg,
+    var(--mk-edge-light) 360deg
+  );
+}
+
+.mk-pane-rail::before {
+  padding: 1.5px;
+}
+
+/*
+ * 深色下的内光照：上面那组 inset 高光是按白玻璃写的（#fff 78%），
+ * 在近黑的底上会变成一圈刺眼的白边。深色玻璃的"厚度"来自**外侧**的亮边
+ * 和内侧极淡的反光，而不是内部的实心白线，所以整组重写一遍。
+ */
+.dark .mk-pane {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 16%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, #000 48%, transparent),
+    inset 1px 0 0 color-mix(in srgb, #fff 7%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, #fff 4%, transparent),
+    inset 0 26px 40px -34px color-mix(in srgb, #fff 12%, transparent),
+    inset 0 -18px 28px -26px color-mix(in srgb, #000 45%, transparent),
+    0 26px 52px -32px rgb(0 0 0 / 0.6),
+    0 3px 6px rgb(0 0 0 / 0.32);
+}
+
+/*
+ * 镜面反光：玻璃的"活"就在这一层。
+ *
+ * 静止时也保留一层固定角度的斜向光带（相当于窗外光在玻璃上的固定反射），
+ * 指针移动时再叠一枚跟随的光斑。只有模糊和高光边而没有这层反光时，
+ * 面板看着像一块磨砂塑料——有反光才会被读成"表面"。
+ *
+ * 放在内容**下面**（z-index 0）：它照的是玻璃，不是文字。
+ * 只读 --mk-mx/--mk-my 两个变量，不跑 rAF。
+ */
+.mk-pane::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image:
+    /* 跟随指针的光斑 */
+    radial-gradient(
+      440px circle at var(--mk-mx, 16%) var(--mk-my, 0%),
+      color-mix(in srgb, #fff 46%, transparent),
+      transparent 60%
+    ),
+    /* 固定的斜向反射带：一道宽、一道窄，模拟两块光源 */
+    linear-gradient(
+      118deg,
+      transparent 20%,
+      color-mix(in srgb, #fff 34%, transparent) 32%,
+      transparent 44%,
+      color-mix(in srgb, #fff 16%, transparent) 56%,
+      transparent 66%
+    ),
+    /* 上缘一抹冷色：天光落在玻璃顶上，比纯白更像真实环境 */
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, #bae6fd 18%, transparent) 0%,
+      transparent 18%
+    );
+  opacity: 0.6;
+  transition: opacity var(--mk-dur-2) var(--mk-ease);
+}
+
+.mk-pane:hover::after,
+.mk-pane:focus-within::after {
+  opacity: 0.9;
+}
+
+.dark .mk-pane::after {
+  background-image:
+    radial-gradient(
+      440px circle at var(--mk-mx, 16%) var(--mk-my, 0%),
+      color-mix(in srgb, #fff 18%, transparent),
+      transparent 60%
+    ),
+    linear-gradient(
+      118deg,
+      transparent 22%,
+      color-mix(in srgb, #fff 11%, transparent) 34%,
+      transparent 46%,
+      color-mix(in srgb, #fff 5%, transparent) 58%,
+      transparent 68%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, #7dd3fc 10%, transparent) 0%,
+      transparent 20%
+    );
+  opacity: 0.55;
+}
+
+/* 玻璃内容要压在两层伪元素之上 */
+.mk-pane > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 卡片头部：顶面主光落在这里，标题区比行区亮一档；底部一条发丝分隔 */
+.mk-section-head {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--liquid-sheen) 16%, transparent),
+    transparent 78%
+  );
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-foreground) 5%, transparent);
+}
+
+/* 行区：内凹的一层，把字段收进卡片内部 */
+.mk-pane-rows {
+  background-color: color-mix(in srgb, var(--color-background) 10%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-foreground) 4%, transparent);
+}
+
+.dark .mk-pane-rows {
+  background-color: color-mix(in srgb, #000 10%, transparent);
+  box-shadow: inset 0 1px 0 rgb(0 0 0 / 0.28);
+}
+
+/* 设置行 hover：只在行区里加一层极淡的玻璃反光，不动间距 */
+.mk-pane-rows > [data-setting-row] {
+  transition: background-color var(--mk-dur-2) var(--mk-ease);
+}
+.mk-pane-rows > [data-setting-row]:hover {
+  background-color: color-mix(in srgb, var(--color-card) 22%, transparent);
+}
+
+/* 输入类控件：不要在白玻璃上再放一块纯白卡，改成半透明的内凹槽 */
+.mk-pane :is(input:not([type='range']):not([type='checkbox']), select, textarea) {
+  background-color: color-mix(in srgb, var(--color-card) 58%, transparent);
+  box-shadow: inset 0 1px 2px rgb(16 24 40 / 0.06);
+}
+
+.dark .mk-pane :is(input:not([type='range']):not([type='checkbox']), select, textarea) {
+  background-color: color-mix(in srgb, var(--color-card) 66%, transparent);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+/* ── 侧栏导航：选中项是一枚玻璃胶囊 ── */
+.mk-nav-item {
+  position: relative;
+  border: 1px solid transparent;
+  transition:
+    background-color var(--mk-dur-2) var(--mk-ease),
+    border-color var(--mk-dur-2) var(--mk-ease),
+    color var(--mk-dur-2) var(--mk-ease),
+    box-shadow var(--mk-dur-2) var(--mk-ease),
+    transform var(--mk-dur-2) var(--mk-ease-spring);
+}
+
+.mk-nav-item:active {
+  transform: scale(0.985);
+}
+
+/* 悬停时整行右移 1px：比改背景色更轻，也不触发重排 */
+.mk-nav-item:hover {
+  transform: translateX(1px);
+}
+
+.mk-nav-item[data-active='true']:hover {
+  transform: none;
+}
+
+.mk-nav-item[data-active='true'] {
+  border-color: color-mix(in srgb, var(--color-accent) 20%, rgb(255 255 255 / 0.6));
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-card) 88%, transparent),
+    color-mix(in srgb, var(--color-accent-muted) 64%, transparent)
+  );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.8),
+    inset 0 -1px 0 color-mix(in srgb, var(--color-accent) 10%, transparent),
+    0 8px 16px -12px color-mix(in srgb, var(--color-accent) 50%, transparent);
+}
+
+.dark .mk-nav-item[data-active='true'] {
+  border-color: color-mix(in srgb, var(--color-accent) 24%, rgb(255 255 255 / 0.1));
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-card) 90%, transparent),
+    color-mix(in srgb, var(--color-accent-muted) 50%, transparent)
+  );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    inset 0 -1px 0 rgb(0 0 0 / 0.34),
+    0 10px 18px -14px rgb(0 0 0 / 0.7);
+}
+
+/* 分段控件（主题切换）也吃一层玻璃，选中块是白色小胶囊 */
+.mk-seg {
+  background-color: color-mix(in srgb, var(--color-background) 34%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--color-foreground) 8%, transparent);
+}
+.mk-seg > [aria-checked='true'] {
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.75) inset,
+    0 2px 6px -3px rgb(16 24 40 / 0.24);
+}
+.dark .mk-seg > [aria-checked='true'] {
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.08) inset,
+    0 2px 6px -3px rgb(0 0 0 / 0.5);
+}
+
+/* 弱机 / 省电：玻璃退成实心，不叠 backdrop */
+:root[data-glass-budget='low'] .mk-pane {
+  --mk-pane-alpha: 0.94;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mk-pane {
+    background-color: var(--color-card);
+  }
+}
+
+/* 设置页分区的入场：轻微上浮 + 淡入，只跑一次。
+   用 --mk-enter-i 做"顺次落下"，但上限 6 项——长页面滚到后面时不该再等。 */
+@keyframes mk-section-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.mk-section-enter {
+  animation: mk-section-in var(--mk-dur-3) var(--mk-ease) both;
+}
+
+/* 顺次落下：只错开前 6 张卡，滚到后面时不该再等 */
+.mk-section-enter:nth-of-type(2) {
+  animation-delay: 32ms;
+}
+.mk-section-enter:nth-of-type(3) {
+  animation-delay: 64ms;
+}
+.mk-section-enter:nth-of-type(4) {
+  animation-delay: 96ms;
+}
+.mk-section-enter:nth-of-type(5) {
+  animation-delay: 128ms;
+}
+.mk-section-enter:nth-of-type(6) {
+  animation-delay: 160ms;
 }

@@ -342,7 +342,16 @@ export type OneShotOutbound =
   | { type: 'deletions:result'; count: number; failed: { proposalId: string; error: string }[] }
   | { type: 'sidepanel:opened'; ok: boolean }
   | { type: 'seed:value'; text?: string; folderId?: string; notice?: string }
-  | { type: 'undo:list:result'; points: UndoPoint[]; notice?: string; noticeAt?: number }
+  | {
+      type: 'undo:list:result';
+      points: UndoPoint[];
+      notice?: string;
+      /** 提示标题：说后果（「这一步无法撤销」），不是「记录有变更」 */
+      noticeTitle?: string;
+      noticeAt?: number;
+      /** info 只进面板，warn 才值得弹一次通知 */
+      noticeKind?: 'info' | 'warn';
+    }
   | { type: 'undo:apply:result'; result: UndoApplyResult }
   | { type: 'task:status:result'; running: boolean }
   | {

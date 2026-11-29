@@ -10,14 +10,23 @@
  * 面板可能挂在侧边栏/完整页两种容器里，而 Agent 的 send 需要容器上下文。
  * 事件让"谁发"和"谁执行"解耦，workspace 里只加一个监听即可。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Lightbulb, Loader2, LocateFixed, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronRight,
+  Lightbulb,
+  Loader2,
+  LocateFixed,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { useConfigStore } from '@/stores/configStore';
 import { generateIdeas, hasIdeaGenerator, ideaToPrompt, type Idea } from '@/lib/features/ideas';
-import { clearSeenIdeas, markIdeaSeen, unmarkIdeaSeen } from '@/lib/ideas/register';
+import { clearSeenIdeas, markIdeaSeen, readSeenCount, unmarkIdeaSeen } from '@/lib/ideas/register';
+import { buildLibraryProfile, describeLibrary } from '@/lib/ideas/rules';
 import { getMemories } from '@/lib/ai/memory';
 import { useIdeasStore } from '@/stores/ideasStore';
 import { cn } from '@/lib/utils';
@@ -47,10 +56,26 @@ function IdeaCard({
   return (
     <article
       data-testid={`idea-card-${idea.id}`}
-      className="group rounded-md border border-border bg-card p-2.5 transition-colors hover:border-accent/40"
+      /*
+       * 卡片用玻璃层：面板本身是 .mk-glass-2，卡片如果还是实心 bg-card，
+       * 就会变成"玻璃上贴一张白纸"——面板的折射在卡片处断掉。
+       * 这里用半透明底 + 内高光，让卡片的边缘也有厚度。
+       */
+      className={cn(
+        'group relative overflow-hidden rounded-[12px] p-3 transition-colors',
+        'border border-white/55 bg-card/45 backdrop-blur-sm',
+        'shadow-[inset_0_1px_0_rgb(255_255_255/0.75),0_1px_2px_rgb(16_24_40/0.05)]',
+        'hover:border-accent/45 hover:bg-card/60',
+        'dark:border-white/10 dark:bg-white/[0.055] dark:hover:border-accent/40 dark:hover:bg-white/[0.08]',
+      )}
     >
+      {/* 左上角镜面：和设置页卡片同一套语言，玻璃才像同一块材质 */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.5),transparent_46%)] dark:bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.08),transparent_46%)]"
+      />
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 shrink-0 rounded-sm bg-accent/10 p-1 text-accent">
+        <span className="relative mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-white/60 bg-card/70 text-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.9)] dark:border-white/12 dark:bg-white/[0.08]">
           {idea.source === 'model' ? <Sparkles className="h-3 w-3" /> : <Lightbulb className="h-3 w-3" />}
         </span>
         <div className="min-w-0 flex-1">
@@ -131,8 +156,17 @@ export function IdeaPanel() {
   const [loading, setLoading] = useState(false);
   const [round, setRound] = useState(0);
   const [note, setNote] = useState<string | null>(null);
+  /** 冷却表里还有多少条：解释"库很干净"为什么可能是冷却造成的 */
+  const [seenCount, setSeenCount] = useState(0);
 
-  const aiReady = Boolean(config?.apiKey && config?.baseUrl && config?.model);
+  /*
+   * 库画像：面板顶部那一行「N 条书签 · M 条重复 · 一年没开 K 条」。
+   *
+   * 直接从当前树算，不额外存盘——它是"此刻看到的库"，跟着书签变动即时更新，
+   * 不需要等一次刷新。`describeLibrary` 里每个数字都来自真实统计。
+   */
+  const profile = useMemo(() => buildLibraryProfile(roots, Date.now()), [roots]);
+  const profileLine = useMemo(() => describeLibrary(profile), [profile]);
 
   const load = useCallback(
     async (nextRound: number) => {
@@ -154,6 +188,7 @@ export function IdeaPanel() {
         });
         setIdeas(result.ideas);
         if (result.note) setNote(result.note);
+        setSeenCount(await readSeenCount().catch(() => 0));
         if (result.ideas.length === 0 && !hasIdeaGenerator()) {
           setNote('点子助手未启用：当前只显示规则生成的建议。');
         }
@@ -164,11 +199,37 @@ export function IdeaPanel() {
     [roots],
   );
 
-  // 打开时才生成：不在后台常驻扫描全库，用户不看就不花这个 CPU
+  /*
+   * 打开时才生成：不在后台常驻扫描全库，用户不看就不花这个 CPU。
+   *
+   * 但书签树是异步加载的：面板可能在 `roots` 还是空数组时就打开了。
+   * 之前只依赖 `open`，于是空库被判成"库很干净"，树加载完也不再重算——
+   * 画像里的数字明明有值，下面却写着没有可做的事。
+   * 这里用「库规模签名」作为第二个触发条件：树到了/条数变了就重算一次。
+   */
+  const librarySignature = useMemo(() => {
+    let bookmarks = 0;
+    let folders = 0;
+    const walk = (node: chrome.bookmarks.BookmarkTreeNode) => {
+      if (node.url) bookmarks++;
+      else {
+        folders++;
+        for (const child of node.children ?? []) walk(child);
+      }
+    };
+    for (const root of roots) walk(root);
+    return `${bookmarks}:${folders}`;
+  }, [roots]);
+
+  const lastSignature = useRef('');
   useEffect(() => {
-    if (open) void load(round);
+    if (!open) return;
+    if (librarySignature === '0:0') return; // 树还没到，等下一次
+    if (lastSignature.current === librarySignature) return;
+    lastSignature.current = librarySignature;
+    void load(round);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, librarySignature]);
 
   const start = (idea: Idea) => {
     void markIdeaSeen(idea.id);
@@ -193,6 +254,29 @@ export function IdeaPanel() {
   /** 点样本 → 在树里定位（同时关掉面板，否则遮罩挡住了树） */
   const reveal = (bookmarkId: string) => {
     useBookmarkStore.getState().revealInTree(bookmarkId);
+    setOpen(false);
+  };
+
+  /**
+   * 「看看这个库」：不给固定任务，直接把库的现状交给 Agent 自由发挥。
+   *
+   * 卡片式点子是"规则认为该做的事"，但个人 Agent 的价值恰恰在于
+   * 用户可以说"你觉得我这个库怎么样"。这条把画像一起带上，
+   * Agent 不用重新扫一遍，也不会拿一个空泛的问题去猜。
+   */
+  const askAboutLibrary = () => {
+    const lines = [
+      '帮我整体看看这个书签库，指出最值得先处理的三件事。先只给判断和理由，不要动任何书签。',
+      '',
+      `当前统计：${profileLine}`,
+      profile.topFolders.length > 0
+        ? `最满的文件夹：${profile.topFolders.map((f) => `${f.title}（${f.count} 条）`).join('、')}`
+        : '',
+      profile.topDomains.length > 0
+        ? `收藏最多的站点：${profile.topDomains.map((d) => `${d.host}（${d.count} 条）`).join('、')}`
+        : '',
+    ].filter(Boolean);
+    dispatchPrompt(lines.join('\n'));
     setOpen(false);
   };
 
@@ -227,9 +311,17 @@ export function IdeaPanel() {
       testId="idea-panel"
       footer={
         <div className="flex w-full items-center justify-between gap-2">
-          <span className="text-2xs text-muted-foreground">
-            {aiReady ? '规则 + 模型增强' : '未配置 AI：只显示规则点子'}
-          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={askAboutLibrary}
+            data-testid="idea-ask-library"
+            aria-label="让 Agent 整体看看这个书签库"
+            title="不带固定任务，让 Agent 自己判断这个库该先做什么"
+          >
+            <Sparkles className="h-3 w-3" />
+            看看这个库
+          </Button>
           <div className="flex items-center gap-1.5">
             <Button
               size="sm"
@@ -250,6 +342,48 @@ export function IdeaPanel() {
       }
     >
       <div className="max-h-[min(60vh,520px)] space-y-3 overflow-y-auto pr-0.5">
+        {/*
+         * 库的当前状态：一句话 + 四个关键数字。
+         *
+         * 点子面板以前只有一列卡片，用户看完不知道"这个库整体怎么样"，
+         * 也无法判断这些建议是不是值得做。把画像放在最上面，
+         * 卡片里的每个数字就有了参照——"37 条重复"到底是多是少，一眼能判断。
+         */}
+        {profile.total > 0 && (
+          <div
+            className="relative overflow-hidden rounded-[12px] border border-white/55 bg-card/40 px-3 py-2.5 backdrop-blur-sm dark:border-white/10 dark:bg-white/[0.05]"
+            data-testid="idea-library-profile"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.45),transparent_46%)] dark:bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.07),transparent_46%)]"
+            />
+            <p className="relative text-2xs leading-4 text-muted-foreground" data-testid="idea-library-line">
+              {profileLine}
+            </p>
+            <dl className="relative mt-2 grid grid-cols-4 gap-2 text-center">
+              {[
+                { label: '重复', value: profile.duplicateExtra, warn: profile.duplicateExtra > 0 },
+                { label: '一年没开', value: profile.staleCount, warn: profile.staleCount > 0 },
+                { label: '深层', value: profile.deepCount, warn: profile.deepCount > 0 },
+                { label: '根下', value: profile.unfiledCount, warn: profile.unfiledCount > 0 },
+              ].map((cell) => (
+                <div key={cell.label}>
+                  <dd
+                    className={cn(
+                      'text-sm leading-5 font-semibold tabular-nums',
+                      cell.warn ? 'text-accent' : 'text-foreground/70',
+                    )}
+                  >
+                    {cell.value}
+                  </dd>
+                  <dt className="text-2xs text-muted-foreground/70">{cell.label}</dt>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
+
         {note && (
           <p className="rounded-sm border border-border bg-muted/40 px-2 py-1.5 text-2xs text-muted-foreground">{note}</p>
         )}
@@ -264,7 +398,14 @@ export function IdeaPanel() {
             <Sparkles className="h-6 w-6 text-accent/60" />
             <p className="text-xs font-medium">库很干净</p>
             <p className="max-w-[280px] text-2xs leading-4 text-muted-foreground">
-              没有发现重复、空文件夹或长期未打开的书签。
+              {/*
+               * 这句话以前是写死的「没有发现重复、空文件夹或长期未打开的书签」，
+               * 但上面画像卡片可能正显示「2 条重复」——两处互相打脸。
+               * 现在只断言"规则没找到可做的事"，并如实说冷却表挡掉了多少条。
+               */}
+              {seenCount > 0
+                ? `没有新的可做的事。还有 ${seenCount} 条点子在处理冷却里（7 天后重新出现），点「刷新」可以立刻看。`
+                : '按当前规则没找到需要处理的地方。'}
             </p>
             <Button size="sm" variant="outline" onClick={() => void refresh()} data-testid="idea-scan-again" aria-label="再扫描一次">
               再扫描一次
@@ -274,7 +415,11 @@ export function IdeaPanel() {
           <>
             {actionable.length > 0 && (
               <section className="space-y-2">
-                <h2 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">现在可做</h2>
+                <h2 className="flex items-center gap-2 px-0.5 text-2xs font-semibold tracking-[0.12em] text-muted-foreground/80">
+                  现在可做
+                  <span className="h-px flex-1 bg-gradient-to-r from-border to-transparent" />
+                  <span className="tabular-nums text-muted-foreground/60">{actionable.length}</span>
+                </h2>
                 {actionable.map((idea) => (
                   <IdeaCard key={idea.id} idea={idea} onStart={start} onIgnore={ignore} onReveal={reveal} />
                 ))}
@@ -282,7 +427,11 @@ export function IdeaPanel() {
             )}
             {aiIdeas.length > 0 && (
               <section className="space-y-2">
-                <h2 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">需要 AI</h2>
+                <h2 className="flex items-center gap-2 px-0.5 text-2xs font-semibold tracking-[0.12em] text-muted-foreground/80">
+                  需要 AI
+                  <span className="h-px flex-1 bg-gradient-to-r from-border to-transparent" />
+                  <span className="tabular-nums text-muted-foreground/60">{aiIdeas.length}</span>
+                </h2>
                 {aiIdeas.map((idea) => (
                   <IdeaCard key={idea.id} idea={idea} onStart={start} onIgnore={ignore} onReveal={reveal} />
                 ))}
@@ -290,7 +439,11 @@ export function IdeaPanel() {
             )}
             {ignored.length > 0 && (
               <section className="space-y-2">
-                <h2 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">已忽略</h2>
+                <h2 className="flex items-center gap-2 px-0.5 text-2xs font-semibold tracking-[0.12em] text-muted-foreground/80">
+                  已忽略
+                  <span className="h-px flex-1 bg-gradient-to-r from-border to-transparent" />
+                  <span className="tabular-nums text-muted-foreground/60">{ignored.length}</span>
+                </h2>
                 {ignored.map((idea) => (
                   <div
                     key={idea.id}

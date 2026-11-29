@@ -12,11 +12,14 @@
 import assert from 'node:assert/strict';
 import {
   CLUSTER_FOLDER_THRESHOLD,
+  CROWDED_FOLDER_THRESHOLD,
   IDEA_COOLDOWN_MS,
   MAX_SAMPLE_IDS,
   SEEN_LIMIT,
   STALE_MONTHS,
   activeSeenIds,
+  buildLibraryProfile,
+  describeLibrary,
   generateRuleIdeas,
   libraryLooksClean,
   pruneSeen,
@@ -227,6 +230,60 @@ ok('集群阈值：只在 2 个文件夹里出现不算集群', () => {
   const ideas = generateRuleIdeas({ roots, habits: [], seenIds: [], round: 0 }, NOW);
   assert.equal(ideaById(ideas, 'cluster'), undefined);
   assert.equal(CLUSTER_FOLDER_THRESHOLD, 3);
+});
+
+ok('深层：第 4 层以下才提，3 层不提', () => {
+  const shallow: BNode[] = [
+    folder('1', '书签栏', [folder('a', 'A', [folder('b', 'B', [bm('x', 'x', 'https://deep.example/')])])]),
+  ];
+  assert.equal(
+    generateRuleIdeas({ roots: shallow, habits: [], seenIds: [], round: 0 }, NOW).some((i) => i.id === 'deep'),
+    false,
+  );
+  const deep: BNode[] = [
+    folder('1', '书签栏', [
+      folder('a', 'A', [folder('b', 'B', [folder('c', 'C', [bm('x', 'x', 'https://deep.example/')])])]),
+    ]),
+  ];
+  const ideas = generateRuleIdeas({ roots: deep, habits: [], seenIds: [], round: 0 }, NOW);
+  assert.equal(ideaById(ideas, 'deep')?.count, 1);
+  assert.deepEqual(ideaById(ideas, 'deep')?.evidence[0]?.sampleIds, ['x']);
+});
+
+ok('塞满：直接子书签达到阈值才提，子文件夹不计入', () => {
+  const many = (n: number, prefix: string) =>
+    Array.from({ length: n }, (_, i) => bm(`${prefix}${i}`, `t${i}`, `https://s${i}.example/`));
+  const roots: BNode[] = [
+    folder('1', '书签栏', [
+      folder('big', '大夹', many(CROWDED_FOLDER_THRESHOLD, 'b')),
+      // 子文件夹再多也不算"这个文件夹塞满"
+      folder('nested', '分层', Array.from({ length: 200 }, (_, i) => folder(`n${i}`, `N${i}`))),
+    ]),
+  ];
+  const ideas = generateRuleIdeas({ roots, habits: [], seenIds: [], round: 0 }, NOW);
+  assert.equal(ideaById(ideas, 'crowded')?.count, CROWDED_FOLDER_THRESHOLD);
+  assert.match(ideaById(ideas, 'crowded')!.title, /大夹/);
+});
+
+ok('库画像：根级书签算"未分类"，根不算"最满的文件夹"', () => {
+  const roots: BNode[] = [
+    folder('1', '书签栏', [
+      bm('r1', '根级', 'https://a.example/'),
+      folder('d', '设计', [bm('d1', 'x', 'https://a.example/1'), bm('d2', 'y', 'https://b.example/')]),
+      folder('e', '空'),
+    ]),
+    folder('2', '其他书签', []),
+  ];
+  const profile = buildLibraryProfile(roots, NOW);
+  assert.equal(profile.total, 3);
+  assert.equal(profile.unfiledCount, 1);
+  assert.equal(profile.emptyFolders, 1);
+  assert.deepEqual(
+    profile.topFolders.map((f) => f.title),
+    ['设计'],
+  );
+  assert.equal(profile.topDomains[0]?.host, 'a.example');
+  assert.match(describeLibrary(profile), /3 条书签/);
 });
 
 console.log('\n[I2] 冷却表');

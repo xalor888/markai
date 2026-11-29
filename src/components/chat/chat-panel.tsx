@@ -120,6 +120,8 @@ export function ChatPanel({
   // 撤销记录读取失败时为 true：界面必须说「状态未知」，不能说「没有可撤销的操作」
   const undoUnknown = useAIStore((s) => s.undoUnknown);
   const undoNotice = useAIStore((s) => s.undoNotice);
+  const undoNoticeTitle = useAIStore((s) => s.undoNoticeTitle);
+  const undoNoticeKind = useAIStore((s) => s.undoNoticeKind);
   // 对话落盘失败/被裁剪时的如实提示：属于「你以为保存了、其实没有」，必须可见
   const persistError = useAIStore((s) => s.persistError);
   const persistNotice = useAIStore((s) => s.persistNotice);
@@ -1345,12 +1347,16 @@ ${c.messages.length} 条消息 · 双击重命名`}
               )}
             </div>
             {undoNotice && (
-              <p
+              <div
                 data-testid="undo-notice"
-                className="shrink-0 border-t border-border px-2.5 py-1.5 text-2xs text-muted-foreground"
+                className={cn(
+                  'shrink-0 border-t border-border px-2.5 py-2 text-2xs',
+                  undoNoticeKind === 'warn' ? 'text-destructive' : 'text-muted-foreground',
+                )}
               >
-                {undoNotice}
-              </p>
+                <p className="font-medium">{undoNoticeTitle ?? '撤销记录有变更'}</p>
+                <p className="mt-0.5 leading-4 opacity-85">{undoNotice}</p>
+              </div>
             )}
           </div>
         )}

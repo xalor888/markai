@@ -6,7 +6,7 @@
  * 否则「撤销刚才那一步」会在 SW 重启后变成一个空承诺。
  */
 import { UNDO_BUDGET_BYTES, describeUndoTrim, summarizeOps, trimPointsToBudget } from './journal';
-import type { UndoOp, UndoPoint } from './types';
+import type { UndoNoticeKind, UndoOp, UndoPoint } from './types';
 
 export const UNDO_STORAGE_KEY = 'markai.undo';
 /**
@@ -367,8 +367,34 @@ export async function endUndoTransaction(
     droppedByCount > 0
       ? `撤销记录最多保留 ${MAX_UNDO_POINTS} 步，更早的 ${droppedByCount} 步已被丢弃`
       : undefined;
-  const notice = [countNotice, trimNotice].filter(Boolean).join('；') || state.notice;
-  const written = await writeUndoPoints(trim.kept, notice, state.terminalRunIds);
+  const freshNotice = [countNotice, trimNotice].filter(Boolean).join('；');
+  /*
+   * 只有"这次操作大到根本没留下撤销点"才算警告——那是用户真的失去了回退能力。
+   * 超过 10 步后滚掉最旧一步是**正常保留策略**，写进撤销面板即可，
+   * 不该每做一步就弹一条红色通知（用户会以为哪里坏了）。
+   */
+  const kind: UndoNoticeKind = trim.droppedTooLarge.length > 0 ? 'warn' : 'info';
+  /*
+   * 旧提示只在"仍然描述现状"时保留。
+   *
+   * 之前是 `freshNotice || state.notice`：一次写盘失败留下的警告会**永远**挂在面板上，
+   * 哪怕后面十几次都写成功了。用户看到的就是「撤销记录有变更」反复出现，
+   * 却没有任何一步真的丢——提示在说谎。现在只有滚动策略说明（info）会延续，
+   * 故障类警告在下次成功落盘时自动消失。
+   */
+  const notice = freshNotice || (state.noticeKind === 'info' ? state.notice : undefined);
+  const noticeTitle = freshNotice
+    ? kind === 'warn'
+      ? '这一步没有留下撤销记录'
+      : '更早的撤销步骤已滚出保留范围'
+    : state.noticeTitle;
+  const written = await writeUndoPoints(
+    trim.kept,
+    notice,
+    state.terminalRunIds,
+    kind,
+    noticeTitle,
+  );
   if (!written.ok) {
     // 正式点没落盘：**保留（并补全）pending**，让下次启动仍能把它恢复出来。
     // 返回 null 而不是 point——写不进去就不算"已记录"，不能对调用方谎报成功。
@@ -392,7 +418,10 @@ interface StoredUndo {
   points?: UndoPoint[];
   /** 上一次落盘时的裁剪/失败说明（给用户看的实话） */
   notice?: string;
+  /** 提示标题：说明后果（「这一步无法撤销」），不是「记录有变更」 */
+  noticeTitle?: string;
   noticeAt?: number;
+  noticeKind?: UndoNoticeKind;
   /**
    * **已终结**的 runId（有界，最近的在前）。
    *
@@ -411,8 +440,12 @@ export interface UndoState {
   points: UndoPoint[];
   /** 裁剪或写入异常的人话说明；没有异常时为 undefined */
   notice?: string;
+  /** 提示标题：说后果，不说"记录有变更" */
+  noticeTitle?: string;
   /** notice 产生的时间（UI 据此只提示一次） */
   noticeAt?: number;
+  /** notice 的级别：info 只进面板，warn 才值得主动弹一次 */
+  noticeKind?: UndoNoticeKind;
   /** 已终结的 runId（有界）：恢复流程据此拒绝复活 */
   terminalRunIds: string[];
   /**
@@ -420,6 +453,16 @@ export interface UndoState {
    * 此时任何"读-改-写"都会把已有的撤销点冲掉——写之前必须检查它。
    */
   readError?: string;
+}
+
+/**
+ * 旧数据没有 `noticeTitle`：按级别补一个说**后果**的标题。
+ *
+ * 历史提示要么是「超过 N 步滚掉最旧一步」（info），要么是写盘失败（warn）。
+ * 补标题时不要写成「撤销记录有变更」——那是实现细节，用户不知道该不该在意。
+ */
+function defaultNoticeTitle(kind?: UndoNoticeKind): string {
+  return kind === 'warn' ? '这一步无法撤销' : '更早的撤销步骤已滚出保留范围';
 }
 
 /** 终态 runId 的条数上界：只留最近这么多条，避免无限增长 */
@@ -458,21 +501,46 @@ export async function readUndoState(): Promise<UndoState> {
     // readError 会被写盘路径检查——否则"空 points"会被当成真实基线写回去，冲掉所有撤销点。
     const reason = e instanceof Error ? e.message : String(e);
     const base = lastWriteError
-      ? { points: [], terminalRunIds: [], notice: lastWriteError.message, noticeAt: lastWriteError.at }
-      : { points: [], terminalRunIds: [], notice: '读取撤销记录失败', noticeAt: 0 };
+      ? {
+          points: [],
+          terminalRunIds: [],
+          notice: lastWriteError.message,
+          noticeTitle: '这一步无法撤销',
+          noticeAt: lastWriteError.at,
+          noticeKind: 'warn' as const,
+        }
+      : {
+          points: [],
+          terminalRunIds: [],
+          notice: '读取撤销记录失败',
+          noticeTitle: '这一步无法撤销',
+          noticeAt: 0,
+          noticeKind: 'warn' as const,
+        };
     return { ...base, readError: reason };
   }
   const points = Array.isArray(raw?.points) ? raw.points : [];
   const terminalRunIds = Array.isArray(raw?.terminalRunIds) ? raw.terminalRunIds : [];
   if (lastWriteError) {
     // noticeAt 用错误发生的时间（而不是"现在"），否则每次刷新都算新提示、反复打扰
-    return { points, terminalRunIds, notice: lastWriteError.message, noticeAt: lastWriteError.at };
+    return {
+      points,
+      terminalRunIds,
+      notice: lastWriteError.message,
+      noticeTitle: '这一步无法撤销',
+      noticeAt: lastWriteError.at,
+      noticeKind: 'warn',
+    };
   }
   return {
     points,
     terminalRunIds,
     ...(raw?.notice ? { notice: raw.notice } : {}),
+    ...(raw?.notice ? { noticeTitle: raw.noticeTitle ?? defaultNoticeTitle(raw.noticeKind) } : {}),
     ...(raw?.noticeAt ? { noticeAt: raw.noticeAt } : {}),
+    // 旧数据没有这个字段：历史上存下来的 notice 全是「超过 10 步」这类滚动说明，
+    // 按 info 处理，别让升级后的第一次打开又弹一遍。
+    ...(raw?.notice ? { noticeKind: raw?.noticeKind ?? 'info' } : {}),
   };
 }
 
@@ -485,11 +553,15 @@ export async function writeUndoPoints(
   points: UndoPoint[],
   notice?: string,
   terminalRunIds: string[] = [],
+  noticeKind: UndoNoticeKind = 'info',
+  noticeTitle?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const payload: StoredUndo = {
     points,
     ...(terminalRunIds.length > 0 ? { terminalRunIds } : {}),
-    ...(notice ? { notice, noticeAt: Date.now() } : {}),
+    ...(notice
+      ? { notice, noticeAt: Date.now(), noticeKind, ...(noticeTitle ? { noticeTitle } : {}) }
+      : {}),
   };
   try {
     await chrome.storage.local.set({ [UNDO_STORAGE_KEY]: payload });
@@ -533,7 +605,13 @@ export async function takeUndoPoint(id?: string): Promise<{ point: UndoPoint | n
   // 若此时残留 pending 恰好在下次启动被恢复，就又造出一个可重复回放的点。
   // 保留原有 notice：消费一个点不该抹掉"曾丢弃过更早点"的记录。
   const terminal = point ? rememberTerminalRun(state.terminalRunIds, point.runId) : state.terminalRunIds;
-  const written = await writeUndoPoints(remaining, state.notice, terminal);
+  const written = await writeUndoPoints(
+    remaining,
+    state.notice,
+    terminal,
+    state.noticeKind ?? 'info',
+    state.noticeTitle,
+  );
   if (written.ok && point) {
     /*
      * 消费成功就地把 pending 槽改成墓碑。
@@ -678,6 +756,8 @@ export async function recoverInterruptedTransaction(): Promise<UndoPoint | null>
     trim.kept,
     `上一轮被中断，已把当时已完成的改动保留为可撤销记录（${summarizeOps(point.ops)}）${recoveredNote}${lagNote}`,
     state.terminalRunIds,
+    'warn',
+    '上一轮被中断，撤销可能不完整',
   );
   // 写失败时**保留 pending**，下次启动重试——绝不能在正式点落盘前就把它删掉
   if (!written.ok) return null;

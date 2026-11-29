@@ -193,8 +193,8 @@ export function SearchSettingsSection() {
         }}
         hint={
           remoteEmbed
-            ? '书签标题、路径和 URL 会发往「AI 服务」里配置的 /embeddings 端点。切换实现会重建整库索引。'
-            : '关闭（默认）：索引和查询都在本机完成，不发送书签内容。'
+            ? '书签标题、路径和 URL 会发往「AI 服务」里的 /embeddings 端点；切换会重建索引。'
+            : '关闭时索引和查询都在本机完成，不发送书签内容。'
         }
       />
     </SettingsSection>

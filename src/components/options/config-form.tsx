@@ -604,11 +604,11 @@ export function ConfigForm() {
   const needsSetup = !config.baseUrl || !config.model || (preset?.needsKey === true && !config.apiKey);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {needsSetup && !settingsQuery && (
-        <div className="animate-fade-in rounded-xl border border-accent/25 bg-accent-muted/50 p-4">
+        <div className="mk-pane mk-pane-hero animate-fade-in rounded-xl p-4">
           <div className="flex items-start gap-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.35)]">
               <Sparkles className="h-3.5 w-3.5" />
             </span>
             <div className="min-w-0">
@@ -620,7 +620,7 @@ export function ConfigForm() {
                   '点「测试连接」，通过后打开书签页或侧边栏即可使用',
                 ].map((text, i) => (
                   <li key={text} className="flex gap-2">
-                    <span className="mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-card text-2xs font-medium text-accent">
+                    <span className="mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border/60 bg-card/80 text-2xs font-medium text-accent">
                       {i + 1}
                     </span>
                     <span className="min-w-0">{text}</span>
@@ -658,7 +658,7 @@ export function ConfigForm() {
           id="ai"
           icon={Plug}
           title="AI 服务"
-          description="Agent 使用的模型服务。支持 OpenAI 兼容端点、中转站和本地 Ollama。"
+        description="对话、整理和点子使用的模型。支持 OpenAI 兼容端点、中转站和本地 Ollama。"
           keywords="AI 服务 模型 provider 提供商 api key base url 密钥 端点 连接 测试"
           badge={
             <Badge variant="outline">
@@ -692,7 +692,7 @@ export function ConfigForm() {
             label="服务商"
             htmlFor="provider"
             keywords="服务商 供应商 provider 预设 preset"
-            hint={preset?.needsKey ? '该服务商需要 API Key。' : '本地服务（如 Ollama）无需 API Key。'}
+            hint={preset?.needsKey ? '必填。' : '本地服务（如 Ollama）不用填。'}
           >
             <Select
               id="provider"
@@ -744,7 +744,7 @@ export function ConfigForm() {
               label="API Key"
               htmlFor="api-key"
               keywords="api key 密钥 令牌 token apikey"
-              hint="保存在本机浏览器，不会同步到云端。"
+              hint="只存在本机，不同步。"
               controlClassName="sm:w-80"
             >
               <div className="relative w-full">
@@ -958,7 +958,7 @@ export function ConfigForm() {
             wide
             hint={
               <>
-                聊天中的图片是否发送给模型。
+                聊天里贴的图会不会发给模型。
                 {visionCatalogHint && <span className="mt-0.5 block text-muted-foreground/80">{visionCatalogHint}</span>}
               </>
             }
@@ -1371,7 +1371,7 @@ export function ConfigForm() {
           id="personalize"
           icon={Sparkles}
           title="个性化"
-          description="只影响说话方式，不影响执行。"
+          description="称呼、详略和主动程度。"
           keywords="个性化 称呼 名字 详略 verbosity 主动 proactivity persona"
         >
           <SettingRow
@@ -1416,16 +1416,6 @@ export function ConfigForm() {
         </SettingsSection>
       </ErrorBoundary>
 
-      {/* ── 宠物 ── */}
-      <ErrorBoundary area="宠物">
-        <PetSettingsSection />
-      </ErrorBoundary>
-
-      {/* ── 外观 ── */}
-      <ErrorBoundary area="外观">
-        <AppearanceSettingsSection />
-      </ErrorBoundary>
-
       {/* ── 点子 ── */}
       <ErrorBoundary area="点子">
         <IdeasSettingsSection />
@@ -1434,6 +1424,22 @@ export function ConfigForm() {
       {/* ── 对外接口 ── */}
       <ErrorBoundary area="对外接口">
         <ExternalSettingsSection />
+      </ErrorBoundary>
+
+      {/*
+       * 外观与宠物放在 Agent 组之后。
+       *
+       * 之前它们在 DOM 里排在「点子/对外接口」前面，而左侧导航按
+       * 「Agent → 外观与数据」分组，于是导航顺序和页面顺序不一致：
+       * 点「外观」会跳过一个分区、滚动高亮也会指错项。
+       * 页面顺序以导航为准，两边保持同一条线。
+       */}
+      <ErrorBoundary area="外观">
+        <AppearanceSettingsSection />
+      </ErrorBoundary>
+
+      <ErrorBoundary area="宠物">
+        <PetSettingsSection />
       </ErrorBoundary>
 
       {/* ── 数据管理 ── */}

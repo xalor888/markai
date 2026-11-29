@@ -50,8 +50,8 @@ export function IdeasSettingsSection() {
         keywords="来源 规则 模型 AI 增强"
         hint={
           aiReady
-            ? '规则先出结果，模型最多再补 3 条；模型失败时只少这几条，面板照常显示。'
-            : '只用本地规则：老旧、重复、空文件夹、散落、断链、未分类。配好 AI 服务后会补充模型建议。'
+            ? '规则先出结果，模型再补最多 3 条。'
+            : '只用本地规则：老旧、重复、空文件夹、散落、断链、未分类。'
         }
         action={
           <span
@@ -63,7 +63,7 @@ export function IdeasSettingsSection() {
         }
       >
         <p className="text-2xs leading-4 text-muted-foreground">
-          每条都带统计和样本书签，点开可核对。「开始」会把指令填进 Agent 输入框。
+          每条带统计和样本书签，点开可核对。
         </p>
       </SettingRow>
 
@@ -90,15 +90,6 @@ export function IdeasSettingsSection() {
         </p>
       </SettingRow>
 
-      <SettingRow
-        label="删除确认"
-        keywords="删除 安全 确认 闸门"
-        hint="点子和简单清理只生成指令或方案，删除仍由你在「待删清单」确认。"
-      >
-        <p className="text-2xs text-muted-foreground">
-          这里没有自动删除开关。点子只填指令，清理只生成待确认方案。
-        </p>
-      </SettingRow>
     </SettingsSection>
   );
 }

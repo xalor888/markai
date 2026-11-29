@@ -18,7 +18,7 @@ export function ToastViewport() {
        * 没有时仍贴底 16px。早先写死 bottom-4，实测在 430px 侧边栏里
        * 与引导条重叠约 24px，把「整理记录在这里 1/3」那行字盖住了。
        */
-      className="pointer-events-none fixed bottom-[calc(1rem+var(--markai-bottom-bar,0px))] left-1/2 z-[100] flex w-72 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-2"
+      className="mk-toast-viewport pointer-events-none fixed bottom-[calc(1rem+var(--markai-bottom-bar,0px))] left-1/2 z-[100] flex w-72 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-2"
     >
       {toasts.map((t) => (
         <div

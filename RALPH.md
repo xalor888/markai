@@ -5,10 +5,10 @@
 
 ## 1. 当前基线（2026-11-29）
 
-- 版本：`0.2.181`（GitHub Release：markai-0.2.181-chrome.zip）
+- 版本：`0.2.182`（GitHub Release：markai-0.2.182-chrome.zip）
 - 仓库：`/Users/xalor/Documents/markai`，分支 `main`，工作区只有未跟踪的 `promo/`，**不要提交 promo/**。
 - 技术栈：WXT + React 19 + TypeScript + Tailwind v4 + Zustand + Chrome MV3。
-- 上次验证（0.2.181）：`npm run compile` 通过；`npm test` 全过（10 个文件）；真实 Chrome e2e **214/214**；视觉审计 17/17；无障碍 5/5。
+- 上次验证（0.2.182）：`npx tsc --noEmit` 通过；`npm test` 1130 项全过；真实 Chrome e2e **214/214**；视觉审计 17/17；无障碍 5/5。
 - **e2e 挂起根因已定位并修复**：Chrome 158 起书签改走加密存储，临时 profile 拿不到 macOS Keychain 授权时 `chrome.bookmarks.getTree()` 回调永不触发、Promise 永不 resolve、`lastError` 为空。6 个真机脚本统一加 `--use-mock-keychain`（每处都有中文注释说明原因）。这与版本无关，135/155/158/正式 Chrome 全部可复现。
 - 宠物可访问名称断言已改为结构断言（`名字：状态`），不再钉死「书签精灵」四个字——宠物已支持自定义名字。
 - 固定 Agent 开销已从 7,243 降到 4,877 token/轮；工具定义 3,502 token（36 个）。
@@ -16,6 +16,8 @@
 - 0.2.175 已合并四条并行工作线（glass-ui / ideas-agent / semantic-search / external-api），对应 worktree 在 `/Users/xalor/orca/workspaces/markai/`。
 - 0.2.176 只做两件事：非视觉模型的图片降级（400 → 去图 → 保留文字重发一次 + 明确提示）、书签行 hover 指示条复用 `.mk-hover-rail`。`ideas-agent` 的 1600px / 1.5MB 图片策略**未采纳**（会挤爆 6 MiB 聊天预算）。
 - 0.2.177 修 0.2.176 的遗留缺陷：降级原来只活在单次 `chatCompletion` 内，Agent 一次任务多轮请求会每轮重新带图、重新吃 400、重复弹提示。现在第一次确认后就把整轮 `apiMessages` 换成去图版本，`chat:vision_unsupported` 每轮只发一次。
+- 0.2.182 重做设置页：三块独立玻璃（侧栏 / 页头 / 内容区），内容区不再是玻璃（两层白叠到 88% 不透明，是"白纸感"的根因）；舞台换 mesh 且明度低于面板一档；折射饱和从 2.56 降到 1.15；新增固定斜向反射 + 跟随指针的光斑。撤销提示改为只有「这一步真的没留下撤销记录」才弹，且已提示时间落盘，跨会话不重复。
+- 0.2.182 同时修了：设置页导航顺序与 DOM 不一致（点「点子」高亮跳回上方）、滚动高亮改用按位置判定 + 跳转锁、舞台光带硬边（改 44px 模糊 + 四边渐隐）；外观新增任意 hex 强调色与 4 套整套主题；点子新增 `crowded` / `deep` 规则 + 顶部库画像 + 「看看这个库」；修掉「树未加载完即判库干净」的误判；模态打开时 toast 移到右上角不再压按钮；新手提示条改为显示即记账。
 - 用户仍可能觉得 Agent 落后。**不要因为测试全绿就宣布完成。**
 
 ## 2. 目标（DoD）

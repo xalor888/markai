@@ -18,7 +18,14 @@ import { pushToast } from '@/lib/toast';
 export const APPEARANCE_KEY = 'markai.appearance';
 
 /** 强调色预设：id 稳定（落盘/测试都用 id），色值只在 CSS 里出现一次 */
-export type AccentPreset = 'indigo' | 'ocean' | 'forest' | 'amber' | 'rose' | 'graphite';
+export type AccentPreset =
+  | 'indigo'
+  | 'ocean'
+  | 'forest'
+  | 'amber'
+  | 'rose'
+  | 'graphite'
+  | 'custom';
 
 /** 背景：无 / 极光渐变 / 网格 / 自定义图片 */
 export type BackgroundKind = 'none' | 'aurora' | 'mesh' | 'image';
@@ -27,6 +34,8 @@ export type MotionLevel = 'full' | 'calm' | 'off';
 
 export interface Appearance {
   accent: AccentPreset;
+  /** accent='custom' 时使用；任意 #rrggbb，写进 --mk-accent-custom */
+  accentCustom: string;
   background: BackgroundKind;
   /** 自定义背景图（data URL 或 https URL）；只允许 http(s)/data:image */
   backgroundImage: string;
@@ -42,6 +51,7 @@ export interface Appearance {
 
 export const APPEARANCE_DEFAULT: Appearance = {
   accent: 'indigo',
+  accentCustom: '#4f46e5',
   background: 'aurora',
   backgroundImage: '',
   backgroundDim: 24,
@@ -66,6 +76,36 @@ export const BACKGROUND_OPTIONS: { id: BackgroundKind; label: string; hint: stri
   { id: 'image', label: '自定义图片', hint: '粘贴链接或上传本地图片' },
 ];
 
+/**
+ * 整套主题：一次改掉强调色、背景和玻璃强度。
+ * 用户不用逐个滑块试，点一下就有完整的气质。
+ */
+export const THEME_PRESETS: {
+  id: string;
+  label: string;
+  accent: AccentPreset;
+  background: BackgroundKind;
+  glass: number;
+}[] = [
+  { id: 'daylight', label: '日光', accent: 'amber', background: 'aurora', glass: 58 },
+  { id: 'tide', label: '潮汐', accent: 'ocean', background: 'aurora', glass: 68 },
+  { id: 'pine', label: '松林', accent: 'forest', background: 'mesh', glass: 52 },
+  { id: 'paper', label: '纸面', accent: 'graphite', background: 'none', glass: 24 },
+];
+
+export const ACCENT_CUSTOM_ID = 'custom';
+
+/** 只接受 #rrggbb：3 位简写补全，其余一律判非法 */
+export function normalizeHexColor(raw: unknown, fallback = APPEARANCE_DEFAULT.accentCustom): string {
+  if (typeof raw !== 'string') return fallback;
+  const v = raw.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(v)) return v;
+  if (/^#[0-9a-f]{3}$/.test(v)) {
+    return `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`;
+  }
+  return fallback;
+}
+
 export const MOTION_OPTIONS: { id: MotionLevel; label: string; hint: string }[] = [
   { id: 'full', label: '完整', hint: '全部过渡和入场动画' },
   { id: 'calm', label: '克制', hint: '只保留状态变化过渡' },
@@ -85,9 +125,10 @@ export function isSafeImageUrl(raw: string): boolean {
 export function normalizeAppearance(raw: unknown): Appearance {
   if (!raw || typeof raw !== 'object') return APPEARANCE_DEFAULT;
   const src = raw as Record<string, unknown>;
-  const accent = ACCENT_PRESETS.some((p) => p.id === src.accent)
+  const accent = ACCENT_PRESETS.some((p) => p.id === src.accent) || src.accent === ACCENT_CUSTOM_ID
     ? (src.accent as AccentPreset)
     : APPEARANCE_DEFAULT.accent;
+  const accentCustom = normalizeHexColor(src.accentCustom);
   const background = BACKGROUND_OPTIONS.some((o) => o.id === src.background)
     ? (src.background as BackgroundKind)
     : APPEARANCE_DEFAULT.background;
@@ -98,6 +139,7 @@ export function normalizeAppearance(raw: unknown): Appearance {
     typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : fallback;
   return {
     accent,
+    accentCustom,
     // 选了图片却没给合法地址：回落极光，而不是留一个空背景
     background: background === 'image' && !image ? 'aurora' : background,
     backgroundImage: image,
@@ -120,6 +162,7 @@ export function applyAppearance(a: Appearance): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.accent = a.accent;
+  root.style.setProperty('--mk-accent-custom', a.accentCustom);
   root.dataset.background = a.background;
   root.dataset.motion = a.motion;
   root.dataset.density = a.density;
@@ -185,6 +228,7 @@ export const useAppearanceStore = create<AppearanceState>((set, get) => ({
 function pickAppearance(s: Appearance): Appearance {
   return {
     accent: s.accent,
+    accentCustom: s.accentCustom,
     background: s.background,
     backgroundImage: s.backgroundImage,
     backgroundDim: s.backgroundDim,

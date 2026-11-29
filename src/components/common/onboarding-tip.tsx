@@ -53,7 +53,16 @@ export function OnboardingTip({ onGoOrganize }: { onGoOrganize?: () => void }) {
     void chrome.storage.local
       .get(HINTED_KEY)
       .then((data) => {
-        if (alive && data[HINTED_KEY] !== true) setVisible(true);
+        if (!alive || data[HINTED_KEY] === true) return;
+        setVisible(true);
+        /*
+         * 一显示就记账，而不是等用户点「知道了」。
+         *
+         * 之前的写法只在关闭时写 key：用户直接切走/关掉页面，这行提示
+         * 下次打开又从头来一遍，看起来就是"每次打开都弹"。
+         * 提示本身只是一条可忽略的横幅，看过一次就够。
+         */
+        void chrome.storage.local.set({ [HINTED_KEY]: true }).catch(() => {});
       })
       .catch(() => {
         /* 读不到就不打扰 */

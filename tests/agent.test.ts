@@ -3615,6 +3615,27 @@ async function okA(name: string, fn: () => Promise<void> | void) {
     ok('写入失败不再被吞掉，能如实上报', () => {
       assert.match(stFail.notice ?? '', /写入失败/, `应上报写入失败，实际「${stFail.notice}」`);
     });
+    ok('写失败留下的警告带「无法撤销」标题（说后果，不说记录变了）', () => {
+      assert.equal(stFail.noticeKind, 'warn');
+      assert.equal(stFail.noticeTitle, '这一步无法撤销');
+    });
+
+    /*
+     * 一次写盘失败之后，后面每一步都成功，旧警告却会一直挂在面板上——
+     * 用户看到的永远是「无法撤销」，哪怕最近十几步都好好的。
+     * 提示必须描述**现状**：成功落盘后，故障警告就该消失。
+     */
+    storageMap.delete(UNDO_STORAGE_KEY);
+    resetUndoTransactionForTest();
+    await mkTinyTx('after-fail', 10);
+    const stAfterFail = await readUndoState();
+    ok('写盘恢复后不再挂着上一次失败的警告', () => {
+      assert.equal(stAfterFail.points.length, 1, '新的一步应正常落盘');
+      assert.ok(
+        !stAfterFail.notice || !/写入失败/.test(stAfterFail.notice),
+        `旧警告不该延续，实际「${stAfterFail.notice}」`,
+      );
+    });
 
     // ── 兼容性：旧结构（只有 points）仍能读 ──
     storageMap.set(UNDO_STORAGE_KEY, { points: [mkPoint('legacy')] });
@@ -3623,11 +3644,25 @@ async function okA(name: string, fn: () => Promise<void> | void) {
       assert.equal(stLegacy.points.length, 1);
       assert.equal(stLegacy.points[0]!.id, 'legacy');
     });
+    // 升级前落盘的旧提示没有 title：补一个说后果的，而不是留空让 UI 退回「记录有变更」
+    storageMap.set(UNDO_STORAGE_KEY, {
+      points: [mkPoint('legacy-notice')],
+      notice: '撤销记录最多保留 10 步，更早的 2 步已被丢弃',
+      noticeAt: 99,
+    });
+    const stLegacyNotice = await readUndoState();
+    ok('旧数据没有 title 时补上后果标题（按级别区分）', () => {
+      assert.equal(stLegacyNotice.noticeKind, 'info', '旧提示一律按 info，升级后不该再弹');
+      assert.equal(stLegacyNotice.noticeTitle, '更早的撤销步骤已滚出保留范围');
+    });
 
     // ── Store 层：notice 呈现给用户，且同一条只提示一次 ──
     const noticePoint = mkPoint('np');
+    // warn：用户真的失去了回退能力（单点过大 / 写盘失败），这种才该打断一次
     let listedNotice: string | undefined = '撤销记录空间已满，丢弃了 2 个更早的撤销点';
+    let listedTitle: string | undefined = '这一步无法撤销';
     let listedAt = 111;
+    let listedKind: 'info' | 'warn' = 'warn';
     sendMessageMock = (msg) => {
       const m = msg as { type?: string };
       if (m.type === 'undo:list') {
@@ -3635,7 +3670,9 @@ async function okA(name: string, fn: () => Promise<void> | void) {
           type: 'undo:list:result',
           points: [noticePoint],
           ...(listedNotice ? { notice: listedNotice } : {}),
+          ...(listedTitle ? { noticeTitle: listedTitle } : {}),
           ...(listedAt ? { noticeAt: listedAt } : {}),
+          noticeKind: listedKind,
         };
       }
       return undefined;
@@ -3645,27 +3682,57 @@ async function okA(name: string, fn: () => Promise<void> | void) {
     // 数"提示动作"而不是数 toast 列表：toast store 自带同内容去重，
     // 数列表会让"根本没做去重"也看起来只提示了一次（这条测试第一版就是这样假绿的）。
     const origPush = useToastStore.getState().push;
-    const notices: string[] = [];
+    const pushes: { title: string; description: string }[] = [];
     useToastStore.setState({
       push: (t) => {
-        if (t.title === '撤销记录有变更') notices.push(t.description ?? '');
+        pushes.push({ title: t.title, description: t.description ?? '' });
         return origPush(t);
       },
     });
+    // 按**内容**统计：标题改了不该让"有没有提示过"这条断言失效
+    const pushesFor = (text: string) => pushes.filter((p) => p.description.includes(text));
     await useAIStore.getState().refreshUndo();
-    ok('notice 会呈现给用户（store 保存 + 提示一次）', () => {
-      assert.equal(useAIStore.getState().undoNotice, listedNotice);
-      assert.equal(notices.length, 1, `应提示一次，实际 ${notices.length}`);
+    /*
+     * 撤销提示**一律不弹通知**。
+     *
+     * 这条行为来自用户的原话：「撤销记录为什么要提醒啊」。撤销历史每做一步都会写一条，
+     * 保留策略属于账本细节；以前 warn 级会弹一条 toast，用户看到的就是「每次打开都弹」。
+     * 现在只把提示交给「撤销历史」面板，用户主动去看时才出现。
+     */
+    ok('撤销提示不弹通知，只交给面板', () => {
+      assert.equal(pushes.length, 0, `不应有任何 toast，实际 ${JSON.stringify(pushes)}`);
+      assert.equal(useAIStore.getState().undoNotice, listedNotice, '面板仍要能看到这条说明');
+      assert.equal(useAIStore.getState().undoNoticeTitle, listedTitle);
     });
-    await useAIStore.getState().refreshUndo(); // 同一条 noticeAt：不该重复提示
-    ok('同一条 notice 不重复打扰（noticeAt 相同只提示一次）', () =>
-      assert.equal(notices.length, 1, `不应重复提示，实际 ${notices.length}`),
+    await useAIStore.getState().refreshUndo();
+    ok('重复刷新也不会弹通知', () =>
+      assert.equal(pushes.length, 0, `不应有任何 toast，实际 ${JSON.stringify(pushes)}`),
     );
+
+    listedAt = 222;
+    listedNotice = '撤销记录写入失败，本次操作将无法撤销';
+    listedTitle = '这一步无法撤销';
+    await useAIStore.getState().refreshUndo();
+    ok('写盘失败也不弹通知（面板里能看到后果）', () => {
+      assert.equal(pushes.length, 0, `不应有任何 toast，实际 ${JSON.stringify(pushes)}`);
+      assert.equal(useAIStore.getState().undoNoticeTitle, '这一步无法撤销');
+    });
+
+    listedKind = 'info';
+    listedAt = 333;
+    listedNotice = '撤销记录最多保留 10 步，更早的 1 步已被丢弃';
+    await useAIStore.getState().refreshUndo();
+    ok('info 级 notice 只进面板，不弹通知', () => {
+      assert.equal(pushes.length, 0, 'info 不该弹通知');
+      assert.equal(useAIStore.getState().undoNotice, listedNotice, '面板仍要能看到这条说明');
+      assert.equal(useAIStore.getState().undoNoticeKind, 'info');
+    });
     useToastStore.setState({ push: origPush });
 
     sendMessageMock = () => undefined;
     useToastStore.setState({ toasts: [] });
     storageMap.delete(UNDO_STORAGE_KEY);
+    storageMap.delete('markai.undo.noticeAck');
     resetUndoTransactionForTest();
     setUndoBudgetBytes(UNDO_BUDGET_BYTES);
   }

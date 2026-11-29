@@ -3,6 +3,23 @@
    变量前缀 --mk-*，由 stores/appearanceStore.ts 写到 <html> 上。 */
 
 /* 强调色预设：只覆盖"品牌色"三件套，语义色（成功/危险）不随主题变 */
+/*
+ * 自定义强调色：只给一个 #rrggbb，其余派生色用 color-mix 算出来。
+ * muted 用 12% 混白底 / 深色下 22% 混背景，ring 直接用原色。
+ */
+:root[data-accent='custom'] {
+  --color-accent: var(--mk-accent-custom, #4f46e5);
+  --color-accent-muted: color-mix(in srgb, var(--mk-accent-custom, #4f46e5) 12%, #ffffff);
+  --color-ring: var(--mk-accent-custom, #4f46e5);
+}
+
+.dark[data-accent='custom'] {
+  --color-accent: color-mix(in srgb, var(--mk-accent-custom, #818cf8) 72%, #ffffff);
+  --color-accent-muted: color-mix(in srgb, var(--mk-accent-custom, #818cf8) 24%, #0e1116);
+  --color-accent-foreground: #10131a;
+  --color-ring: color-mix(in srgb, var(--mk-accent-custom, #818cf8) 72%, #ffffff);
+}
+
 :root[data-accent='ocean'] {
   --color-accent: #0e7490;
   --color-accent-muted: #e6f6f9;
@@ -67,7 +84,7 @@
   background-color: var(--color-background);
   background-image:
     radial-gradient(60% 50% at 18% 12%, color-mix(in srgb, var(--color-accent) 26%, transparent), transparent 70%),
-    radial-gradient(55% 45% at 82% 8%, color-mix(in srgb, var(--tag-violet) 18%, transparent), transparent 72%),
+    radial-gradient(55% 45% at 82% 8%, color-mix(in srgb, var(--tag-blue) 20%, transparent), transparent 72%),
     radial-gradient(70% 55% at 70% 92%, color-mix(in srgb, var(--tag-blue) 14%, transparent), transparent 70%);
   background-size: 160% 160%;
   animation: mk-aurora-drift 46s ease-in-out infinite alternate;

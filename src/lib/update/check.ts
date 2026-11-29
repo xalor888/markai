@@ -306,3 +306,36 @@ export async function readCachedUpdate(
   if (now() - entry.checkedAt >= UPDATE_CACHE_TTL_MS) return null;
   return settle(entry.release, current, entry.checkedAt, true);
 }
+
+/**
+ * 顶栏小圆点的完整判定：**先给缓存结论，再按 TTL 主动查一次**。
+ *
+ * 只读缓存是不够的：从不点开「检查更新」的用户缓存永远是空的，圆点也就
+ * 永远不会亮，等于这个提示不存在。只发网络请求也不够：每次挂载都要等一次
+ * 往返，面板才刚打开就先空着。
+ *
+ * 所以两步都做：缓存有结论时立刻通过 `onCached` 告知（不用等网络），
+ * 随后的 `checkForUpdate({ force: false })` 命中 TTL 时不发请求，不会打爆
+ * GitHub 未认证的每小时 60 次额度。
+ *
+ * 返回 `null` 表示"这一轮没有结论"（网络/限流/解析失败）：调用方应保留
+ * 当前状态，而不是把圆点熄灭——失败不代表没有新版本。
+ */
+export interface BadgeProbeOptions extends CheckOptions {
+  onCached?: (check: UpdateCheck) => void;
+}
+
+export async function probeUpdateBadge(opts: BadgeProbeOptions = {}): Promise<boolean | null> {
+  const { onCached, ...rest } = opts;
+  let cached: UpdateCheck | null = null;
+  try {
+    cached = await readCachedUpdate(rest.current, rest.cache, rest.now);
+  } catch {
+    cached = null;
+  }
+  if (cached) onCached?.(cached);
+
+  const next = await checkForUpdate({ ...rest, force: rest.force ?? false });
+  if (next.status === 'error') return null;
+  return next.status === 'available';
+}

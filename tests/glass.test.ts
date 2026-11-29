@@ -18,6 +18,7 @@ import {
   checkForUpdate,
   classifyHttpError,
   parseRelease,
+  probeUpdateBadge,
   readCachedUpdate,
   summarizeNotes,
   UPDATE_CACHE_TTL_MS,
@@ -284,6 +285,64 @@ async function main() {
       assert.equal(await readCachedUpdate('0.2.174', cache, () => 4_000_000 + UPDATE_CACHE_TTL_MS), null);
     });
 
+    await okA('小圆点探针：空缓存时也主动查一次（否则圆点永远不亮）', async () => {
+      let calls = 0;
+      const seen: string[] = [];
+      const result = await probeUpdateBadge({
+        current: '0.2.174',
+        now: () => 5_000_000,
+        cache: memoryCache(),
+        fetchImpl: async () => {
+          calls += 1;
+          return jsonResponse(release());
+        },
+        onCached: (c) => seen.push(c.status),
+      });
+      assert.equal(calls, 1, '空缓存必须发一次请求');
+      assert.equal(result, true);
+      assert.deepEqual(seen, [], '没有缓存时不该伪造一个缓存结论');
+    });
+
+    await okA('小圆点探针：先给缓存结论，TTL 内不重复发请求', async () => {
+      const cache = memoryCache();
+      const now = 6_000_000;
+      await checkForUpdate({
+        current: '0.2.174',
+        now: () => now,
+        cache,
+        fetchImpl: async () => jsonResponse(release()),
+      });
+      let calls = 0;
+      let cachedStatus = '';
+      const result = await probeUpdateBadge({
+        current: '0.2.174',
+        now: () => now + 60_000,
+        cache,
+        fetchImpl: async () => {
+          calls += 1;
+          return jsonResponse(release());
+        },
+        onCached: (c) => {
+          cachedStatus = c.status;
+        },
+      });
+      assert.equal(cachedStatus, 'available', '缓存结论要先交给 UI');
+      assert.equal(calls, 0, 'TTL 内不该再发请求');
+      assert.equal(result, true);
+    });
+
+    await okA('小圆点探针：检查失败返回 null（不熄灭已有圆点）', async () => {
+      const result = await probeUpdateBadge({
+        current: '0.2.174',
+        now: () => 7_000_000,
+        cache: memoryCache(),
+        fetchImpl: async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      });
+      assert.equal(result, null);
+    });
+
     await okA('release 解析：缺 tag / 非法 tag → null；notes 截到 600 字', async () => {
       assert.equal(parseRelease({ tag_name: 'not-a-version' }), null);
       assert.equal(parseRelease({ body: 'x' }), null);
@@ -453,6 +512,30 @@ async function main() {
       assert.match(appearance, /:root\[data-motion='calm'\] \*/);
       assert.match(appearance, /transition-duration:\s*120ms\s*!important/);
       assert.doesNotMatch(css, /^\s*(animation|transition):[^;]*!important/m);
+    });
+
+    ok('系统「减少动态效果」连过渡一起关掉，且压过应用内 calm', () => {
+      const media = appearance.slice(appearance.indexOf('@media (prefers-reduced-motion: reduce)'));
+      assert.ok(media.length > 0, '缺少 prefers-reduced-motion 块');
+      assert.match(media, /transition-duration:\s*0\.01ms\s*!important/, '过渡也要归零');
+      assert.match(media, /animation-duration:\s*0\.01ms\s*!important/);
+      /*
+       * calm 那条是 `:root[data-motion='calm'] *`（0,2,0）。系统块如果只写 `:root *`
+       * （0,1,0），选了「克制」的用户在系统开启减少动效后仍然是 120ms 过渡——
+       * 系统设置被应用设置盖掉。这里要求选择器分数不低于它，且位置在后。
+       */
+      assert.match(media, /:root\[data-motion\] \*/, '系统块的选择器必须与 data-motion 同分');
+      assert.ok(
+        appearance.indexOf('@media (prefers-reduced-motion: reduce)') >
+          appearance.indexOf(":root[data-motion='calm'] *"),
+        '系统块必须写在 calm 之后才能同分胜出',
+      );
+    });
+
+    ok('弹出窗也吃外观层（强调色/背景/动效不能只在另外三个入口生效）', () => {
+      const popup = read('entrypoints/popup/main.tsx');
+      assert.match(popup, /@\/assets\/appearance\.css/, 'popup 漏了 appearance.css');
+      assert.match(popup, /<AppearanceLayer\s*\/>/, 'popup 漏了背景/外观层');
     });
 
     ok('玻璃预算：超过 3 层时退出 backdrop', () => {

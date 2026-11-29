@@ -115,11 +115,22 @@
   transition: none !important;
 }
 
-/* 系统级"减少动态效果"优先级最高：用户系统的选择不该被应用覆盖 */
+/* 系统级"减少动态效果"优先级最高：用户系统的选择不该被应用覆盖。
+   选择器特意写成 `:root[data-motion] *`：它与上面的 `[data-motion='calm'] *`
+   同分，但写在后面对同分规则胜出——否则选了 calm 的用户在系统开启
+   "减少动态效果"后，过渡仍然是 120ms，系统设置等于没生效。
+   0.01ms 而不是 0：transitionend / animationend 仍会触发，依赖事件收尾的浮层不会卡住。 */
 @media (prefers-reduced-motion: reduce) {
-  :root * {
-    animation-duration: 0.001ms !important;
+  :root *,
+  :root[data-motion] *,
+  :root *::before,
+  :root[data-motion] *::before,
+  :root *::after,
+  :root[data-motion] *::after {
+    animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

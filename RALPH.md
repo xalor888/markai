@@ -5,10 +5,10 @@
 
 ## 1. 当前基线（2026-11-29）
 
-- 版本：`0.2.179`（GitHub Release：markai-0.2.179-chrome.zip）
+- 版本：`0.2.180`（GitHub Release：markai-0.2.180-chrome.zip）
 - 仓库：`/Users/xalor/Documents/markai`，分支 `main`，工作区只有未跟踪的 `promo/`，**不要提交 promo/**。
 - 技术栈：WXT + React 19 + TypeScript + Tailwind v4 + Zustand + Chrome MV3。
-- 上次验证（0.2.179）：`npm run compile` 通过；`npm test` 全过（10 个文件）；真实 Chrome e2e **214/214**；视觉审计 17/17；无障碍 5/5。
+- 上次验证（0.2.180）：`npm run compile` 通过；`npm test` 全过（10 个文件）；真实 Chrome e2e **214/214**；视觉审计 17/17；无障碍 5/5。
 - **e2e 挂起根因已定位并修复**：Chrome 158 起书签改走加密存储，临时 profile 拿不到 macOS Keychain 授权时 `chrome.bookmarks.getTree()` 回调永不触发、Promise 永不 resolve、`lastError` 为空。6 个真机脚本统一加 `--use-mock-keychain`（每处都有中文注释说明原因）。这与版本无关，135/155/158/正式 Chrome 全部可复现。
 - 宠物可访问名称断言已改为结构断言（`名字：状态`），不再钉死「书签精灵」四个字——宠物已支持自定义名字。
 - 固定 Agent 开销已从 7,243 降到 4,877 token/轮；工具定义 3,502 token（36 个）。

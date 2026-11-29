@@ -28,6 +28,7 @@ import {
   pendingProbeKinds,
   type CleanupSelection,
 } from '../src/lib/ideas/cleanup';
+import { probeBrokenLinks } from '../src/lib/ideas/probe-links';
 import { MODEL_IDEA_LIMIT, MODEL_SAMPLE_LIMIT, parseModelIdeas, sampleTitles } from '../src/lib/ideas/model';
 import { ideaToPrompt, type Idea, type IdeaInput } from '../src/lib/features/ideas';
 
@@ -37,6 +38,17 @@ let passed = 0;
 function ok(name: string, fn: () => void) {
   try {
     fn();
+    passed++;
+    console.log(`  ✔ ${name}`);
+  } catch (e) {
+    console.error(`  ✘ ${name}`);
+    throw e;
+  }
+}
+
+async function okA(name: string, fn: () => Promise<void> | void) {
+  try {
+    await fn();
     passed++;
     console.log(`  ✔ ${name}`);
   } catch (e) {
@@ -482,5 +494,133 @@ ok('只有单域名散落时不能说"库很干净"', () => {
   assert.ok(ideas.some((i) => i.kind === 'cluster'), '应该识别出单域名散落');
   assert.equal(libraryLooksClean(scattered, NOW), false, '有 cluster 点子时不能说干净');
 });
+
+/* ── 断链检测：只有"确定死了"才计入，403/5xx 不能当成死链 ── */
+
+await (async () => {
+  const fakeFetch = (table: Record<string, number | 'throw'>): typeof fetch =>
+    (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const v = table[url];
+      if (v === 'throw' || v === undefined) throw new TypeError('Failed to fetch');
+      return new Response('', { status: v });
+    }) as typeof fetch;
+
+  await okA('200/301 → ok；404/410 → dead；403/429/500 → unknown', async () => {
+    const items = [
+      { id: 'a', url: 'https://ok.example/' },
+      { id: 'b', url: 'https://moved.example/' },
+      { id: 'c', url: 'https://gone.example/' },
+      { id: 'd', url: 'https://legal.example/' },
+      { id: 'e', url: 'https://paywall.example/' },
+      { id: 'f', url: 'https://ratelimit.example/' },
+      { id: 'g', url: 'https://broken-server.example/' },
+    ];
+    const result = await probeBrokenLinks(items, {
+      fetchImpl: fakeFetch({
+        'https://ok.example/': 200,
+        'https://moved.example/': 301,
+        'https://gone.example/': 404,
+        'https://legal.example/': 410,
+        'https://paywall.example/': 403,
+        'https://ratelimit.example/': 429,
+        'https://broken-server.example/': 500,
+      }),
+    });
+    assert.equal(result.total, 7);
+    assert.equal(result.dead, 2);
+    assert.deepEqual(result.sampleIds, ['c', 'd']);
+    assert.equal(result.unknown, 3);
+    assert.equal(result.cancelled, false);
+  });
+
+  await okA('连接失败 / 超时算死链；非 http(s) 直接跳过不判死', async () => {
+    const result = await probeBrokenLinks(
+      [
+        { id: 'x', url: 'https://down.example/' },
+        { id: 'y', url: 'chrome://bookmarks/' },
+        { id: 'z', url: 'not a url' },
+      ],
+      { fetchImpl: fakeFetch({ 'https://down.example/': 'throw' }) },
+    );
+    assert.equal(result.total, 1, '只有 http(s) 参与检测');
+    assert.equal(result.dead, 1);
+    assert.deepEqual(result.sampleIds, ['x']);
+  });
+
+  await okA('405/501 降级 GET：不会把只支持 GET 的站点判成死链', async () => {
+    const methods: string[] = [];
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      methods.push(String(init?.method));
+      return new Response('', { status: init?.method === 'HEAD' ? 405 : 200 });
+    }) as typeof fetch;
+    const result = await probeBrokenLinks([{ id: 'a', url: 'https://no-head.example/' }], { fetchImpl });
+    assert.deepEqual(methods, ['HEAD', 'GET']);
+    assert.equal(result.dead, 0);
+  });
+
+  await okA('超过上限时截断，并如实标记 truncated', async () => {
+    const items = Array.from({ length: 5 }, (_, i) => ({ id: `i${i}`, url: `https://s${i}.example/` }));
+    const result = await probeBrokenLinks(items, {
+      maxUrls: 2,
+      fetchImpl: fakeFetch({ 'https://s0.example/': 200, 'https://s1.example/': 404 }),
+    });
+    assert.equal(result.total, 2);
+    assert.equal(result.truncated, true);
+    assert.equal(result.dead, 1);
+  });
+
+  await okA('取消后不再继续，结果标记 cancelled', async () => {
+    const controller = new AbortController();
+    const result = await probeBrokenLinks(
+      Array.from({ length: 40 }, (_, i) => ({ id: `c${i}`, url: `https://c${i}.example/` })),
+      {
+        concurrency: 2,
+        signal: controller.signal,
+        onProgress: (done) => {
+          if (done === 2) controller.abort();
+        },
+        fetchImpl: fakeFetch({}),
+      },
+    );
+    assert.equal(result.cancelled, true);
+    assert.ok(result.checked < 40, '取消后不该跑完');
+  });
+
+  await okA('检测结果进入分类：数字与"未计入"说明同时存在', async () => {
+    const cats = computeCleanupCategories(fixture(), NOW, {
+      count: 2,
+      sampleIds: ['d1', 'd2'],
+      unknown: 3,
+      truncated: true,
+    });
+    const broken = cats.find((c) => c.kind === 'broken')!;
+    assert.equal(broken.count, 2);
+    assert.equal(broken.needsProbe, false);
+    assert.match(broken.hint ?? '', /3 条 403/);
+    assert.match(broken.hint ?? '', /上限/);
+    // 口径说明必须跟着指令一起交给 Agent，否则它会把未测出的也删掉
+    const prompt = buildCleanupPrompt(cats, {
+      duplicate: false,
+      'empty-folder': false,
+      stale: false,
+      broken: true,
+    });
+    assert.match(prompt, /断链 2 条/);
+    assert.match(prompt, /检测口径/);
+  });
+
+  await okA('检测到 0 条断链时不生成"断链 0 条"这种空指令', async () => {
+    const cats = computeCleanupCategories(fixture(), NOW, { count: 0, sampleIds: [] });
+    const prompt = buildCleanupPrompt(cats, {
+      duplicate: false,
+      'empty-folder': false,
+      stale: false,
+      broken: true,
+    });
+    assert.doesNotMatch(prompt, /断链 0 条/);
+    assert.equal(prompt, '');
+  });
+})();
 
 console.log(`\n✓ ideas 测试通过：${passed} 项`);

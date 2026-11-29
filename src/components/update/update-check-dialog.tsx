@@ -17,6 +17,7 @@ import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
   checkForUpdate,
+  probeUpdateBadge,
   readCachedUpdate,
   type UpdateCheck,
   type UpdateError,
@@ -50,16 +51,28 @@ function errorTitle(error: UpdateError): string {
 /**
  * 顶栏/菜单用的"有新版本"标记。
  *
- * 只认**新鲜缓存**（30 分钟内）：过期结论可能早就被新版本推翻，
- * 用它点亮小圆点会让用户以为一直有新版本。
+ * 两个来源，缺一不可：
+ *  1. **先读新鲜缓存**（30 分钟内）——打开面板时立刻就有结论，不用等网络；
+ *  2. **再按 TTL 主动查一次**——只读缓存的话，从不点开「检查更新」的用户
+ *     永远看不到圆点（缓存永远是空的），等于这个提示不存在。
+ *
+ * 主动检查带 TTL：`checkForUpdate` 命中缓存时不发请求，所以频繁挂载
+ * 也不会打爆 GitHub 未认证的每小时 60 次额度。
  */
 export function useUpdateAvailable(): boolean {
   const [available, setAvailable] = useState(false);
   useEffect(() => {
     let alive = true;
-    void readCachedUpdate().then((cached) => {
-      if (alive) setAvailable(cached?.status === 'available');
-    });
+    // 失败返回 null，此时保持当前状态：圆点只该因为"确实有新版本"出现或消失
+    void probeUpdateBadge({
+      onCached: (cached) => {
+        if (alive) setAvailable(cached.status === 'available');
+      },
+    })
+      .then((result) => {
+        if (alive && result !== null) setAvailable(result);
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };

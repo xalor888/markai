@@ -24,6 +24,20 @@ export interface CleanupCategory {
   needsProbe?: boolean;
   /** 样本 id，供生成方案时引用 */
   sampleIds: string[];
+  /** 补充说明（例如"另有 12 条 403/超时未计入"）：数字之外的口径必须说清楚 */
+  hint?: string;
+}
+
+/** 断链检测结果：只有"确定打不开"的才计入 count，其余在 hint 里如实交代 */
+export interface BrokenProbeSummary {
+  count: number;
+  sampleIds: string[];
+  /** 403 / 429 / 5xx 等"这次没测出结论"，不算死链 */
+  unknown?: number;
+  /** 超过单次检测上限，只测了前 N 条 */
+  truncated?: boolean;
+  /** 用户中途取消 */
+  cancelled?: boolean;
 }
 
 export interface CleanupSelection {
@@ -47,7 +61,7 @@ const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 export function computeCleanupCategories(
   roots: BNode[],
   now: number = Date.now(),
-  probedBroken?: { count: number; sampleIds: string[] },
+  probedBroken?: BrokenProbeSummary,
 ): CleanupCategory[] {
   const insights = analyzeLibrary(roots, now);
   const cutoff = now - STALE_CLEANUP_MONTHS * MONTH_MS;
@@ -64,6 +78,13 @@ export function computeCleanupCategories(
   for (const root of roots) for (const child of root.children ?? []) walk(child);
 
   const duplicateIds = insights.duplicates.flatMap((g) => g.items.slice(1).map((i) => i.id));
+
+  const brokenHints: string[] = [];
+  if (probedBroken) {
+    if (probedBroken.unknown) brokenHints.push(`${probedBroken.unknown} 条 403/限流/服务端错误未计入`);
+    if (probedBroken.truncated) brokenHints.push('超出单次检测上限，其余未测');
+    if (probedBroken.cancelled) brokenHints.push('检测被取消，结果不完整');
+  }
 
   return [
     {
@@ -94,6 +115,7 @@ export function computeCleanupCategories(
       count: probedBroken ? probedBroken.count : null,
       needsProbe: !probedBroken,
       sampleIds: probedBroken?.sampleIds ?? [],
+      ...(brokenHints.length ? { hint: brokenHints.join('；') } : {}),
     },
   ];
 }
@@ -136,16 +158,26 @@ export function buildCleanupPrompt(categories: CleanupCategory[], selection: Cle
     } else if (cat.kind === 'stale' && cat.count) {
       lines.push(`- 超过 ${STALE_CLEANUP_MONTHS} 个月未打开的 ${cat.count} 条：先列出来给我看`);
     } else if (cat.kind === 'broken') {
-      lines.push('- 断链：先检测链接，把打不开的列出来，不要自动删');
+      if (cat.count === null) {
+        lines.push('- 断链：先检测链接，把打不开的列出来，不要自动删');
+      } else if (cat.count > 0) {
+        lines.push(`- 断链 ${cat.count} 条：只处理确定打不开的（403/超时/5xx 不算）`);
+      }
     }
   }
   if (lines.length === 0) return '';
-  return [
+  const out = [
     '帮我做一次书签清理，范围如下：',
     ...lines,
     '',
     '要求：先把要删除的条目列出来给我确认，不要直接删除；确认后再走删除提议。',
-  ].join('\n');
+  ];
+  // 检测口径有保留项时必须一并交代：Agent 若把"没测出结论"当成死链，用户会在确认列表里看到好链接
+  const notes = categories
+    .filter((c) => selection[c.kind] && c.hint)
+    .map((c) => `- ${c.label}：${c.hint}`);
+  if (notes.length) out.push('', '检测口径：', ...notes);
+  return out.join('\n');
 }
 
 /** 把 IdeaInput 的 roots 转成清理需要的输入（保持签名一致，便于测试构造） */

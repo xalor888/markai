@@ -3,10 +3,14 @@ import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { ErrorBoundary } from '@/components/common/error-boundary';
 import '@/assets/main.css';
+// 弹出窗也要吃外观层：强调色 / 背景 / 动效强度都是写在 <html> 上的 data 属性与 CSS 变量，
+// 少了这份样式，用户在设置里改完再点开弹窗会看到完全不同的配色（白底 + 默认靛蓝）。
+import '@/assets/appearance.css';
 import { AI_STORAGE_KEY } from '@/stores/aiStore';
 import type { AIConfig, ChatMessage, DeletionProposal } from '@/lib/ai/types';
 import { resolveConfig, PROVIDERS } from '@/lib/providers';
 import { ThemeProvider } from '@/components/theme/theme-provider';
+import { AppearanceLayer } from '@/components/theme/appearance-layer';
 import { installLiquidGlass } from '@/lib/ui/liquid-glass-global';
 import { ToastViewport } from '@/components/toast/toast';
 import { openUrl } from '@/lib/open-url';
@@ -223,6 +227,7 @@ function PopupApp() {
   return (
     <div className="w-[320px]">
       <ThemeProvider />
+      <AppearanceLayer />
       <div className="flex h-12 items-center gap-2 border-b border-border bg-card px-3">
         <BrandMark />
         <span className="ml-auto text-2xs tabular-nums text-muted-foreground/70">

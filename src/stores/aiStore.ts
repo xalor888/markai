@@ -1023,15 +1023,23 @@ export const useAIStore = create<AIState>((set, get) => ({
     try {
       // 30s 超时护栏：background 执行删除通常 <1s；若 SW 卡死/无响应，
       // 不超时则按钮永远停在"执行中"。超时后回退 pending（可重试）
+      /*
+       * 兜底计时器必须在 sendMessage 先返回时清掉。
+       * 只 await Promise.race 不清理的话，快速返回的正常路径也会留下一个
+       * 30s 的活定时器（Node 测试里会拖住进程，扩展页里是无谓的唤醒）。
+       */
+      let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
       const res = (await Promise.race([
         chrome.runtime.sendMessage({
           type: 'deletions:execute',
           items,
         }) as Promise<OneShotOutbound | undefined>,
-        new Promise<OneShotOutbound | undefined>((resolve) =>
-          setTimeout(() => resolve(undefined), 30_000),
-        ),
-      ])) as OneShotOutbound | undefined;
+        new Promise<OneShotOutbound | undefined>((resolve) => {
+          timeoutTimer = setTimeout(() => resolve(undefined), 30_000);
+        }),
+      ]).finally(() => {
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+      })) as OneShotOutbound | undefined;
       if (res?.type === 'deletions:result') {
         const failedIds = new Set(res.failed.map((f) => f.proposalId));
         get().resolveDeletions(

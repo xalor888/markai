@@ -13,6 +13,7 @@ import { rememberBatchOrigins, stageBatch } from '@/lib/ai/organize-staging';
 import { resolveConfig } from '@/lib/providers';
 import { buildEntriesFromRoots } from '@/lib/search/semantic/index';
 import { fuseSearch } from '@/lib/search/semantic/search';
+import { createIdleGuard } from './idle-guard';
 
 /** 工具执行结果 */
 export interface ToolOutput {
@@ -2849,26 +2850,27 @@ export async function executeTool(
     if (signal.aborted) ctrl.abort();
     else signal.addEventListener('abort', onParentAbort, { once: true });
   }
-  let timer: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
   let rejectTimeout: ((error: Error) => void) | null = null;
   const idle = new Promise<never>((_, reject) => {
     rejectTimeout = reject;
   });
-  const bumpTimeout = () => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timedOut = true;
-      ctrl.abort();
-      rejectTimeout?.(new Error(`工具「${name}」超过 ${Math.round(TOOL_IDLE_TIMEOUT_MS / 60_000)} 分钟没有进度，已中止`));
-    }, TOOL_IDLE_TIMEOUT_MS);
-  };
-  bumpTimeout();
+  /*
+   * 计时器必须在工具返回后**彻底失效**，不能只 clearTimeout：
+   * 并发工具的 worker 可能在 Promise.all 已经 reject（取消/超时）之后
+   * 才走到进度回调，把 3 分钟定时器重新装上，进程/Service Worker 被吊住。
+   * createIdleGuard 的 dispose 让后续 bump 变成空操作。
+   */
+  const guard = createIdleGuard(TOOL_IDLE_TIMEOUT_MS, () => {
+    timedOut = true;
+    ctrl.abort();
+    rejectTimeout?.(new Error(`工具「${name}」超过 ${Math.round(TOOL_IDLE_TIMEOUT_MS / 60_000)} 分钟没有进度，已中止`));
+  });
   try {
     const running = entry.handler(
       args,
       (text) => {
-        bumpTimeout();
+        guard.bump();
         onProgress?.(text);
       },
       ctrl.signal,
@@ -2877,7 +2879,7 @@ export async function executeTool(
     const result = await Promise.race([running, idle]);
     return result;
   } catch (e) {
-    if (timedOut) throw new Error(`工具「${name}」长时间没有进度，已中止；可以缩小范围后重试。`);
+    if (timedOut || guard.fired) throw new Error(`工具「${name}」长时间没有进度，已中止；可以缩小范围后重试。`);
     const raw =
       e instanceof z.ZodError
         ? `参数不合法：${e.issues.map((i) => i.message).join('；')}`
@@ -2887,7 +2889,7 @@ export async function executeTool(
     const hint = toolFailureHint(raw);
     throw new Error(hint && !raw.includes('下一步：') ? `${raw}（下一步：${hint}）` : raw);
   } finally {
-    if (timer) clearTimeout(timer);
+    guard.dispose();
     signal?.removeEventListener('abort', onParentAbort);
   }
 }

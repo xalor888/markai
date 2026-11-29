@@ -18785,6 +18785,122 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
     await chrome.bookmarks.removeTree(target.id).catch(() => {});
   }
 
+  /*
+   * 工具返回后不得留下空闲超时定时器。
+   *
+   * 真实故障：`npm test` 断言 42 秒就跑完了，进程却要 215 秒才退出。
+   * 根因是 checkUrlsBulk 的并发池：Promise.all 已经 reject（用户取消）之后，
+   * 仍在路上的 worker 才走到 `tick()`，那次进度回调把 executeTool 的
+   * 3 分钟空闲超时重新装上——而 finally 的 clearTimeout 早就执行过了。
+   *
+   * 这里用「一个很慢的 URL + 中途取消」稳定复现那个时序：
+   * 慢请求在 abort 之后才结束，它的 tick 就是迟到的进度回调。
+   */
+  await okA('工具返回后，迟到的进度回调不得重新装上空闲超时定时器', async () => {
+    const { executeTool } = await import('../src/lib/ai/tools');
+    const realFetch = globalThis.fetch;
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const live = new Set<ReturnType<typeof setTimeout>>();
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      const id = realSet(() => {
+        live.delete(id);
+        (fn as (...a: unknown[]) => void)(...rest);
+      }, ms as number);
+      // 只盯长定时器（空闲超时 180s / 兜底 30s），短重试不参与判定
+      if ((ms ?? 0) >= 5_000) live.add(id);
+      return id;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+      live.delete(id);
+      return realClear(id);
+    }) as typeof clearTimeout;
+    try {
+      /*
+       * 两个 worker 必须**同时在路上**才能复现：
+       *  · fast-0 先结束 → tick 上报进度 → 这里立刻取消 → Promise.all 立即 reject，
+       *    executeTool 的 finally 随即清掉定时器；
+       *  · 此时 worker 2 还在 slow-1 上（checkOneUrl 用自己的超时 controller，
+       *    不会跟着工具 signal 中断）→ 1.5s 后它才结束，那次 tick 是迟到的进度回调，
+       *    会把 180s 空闲超时重新装上。
+       * 若只有 2 条 URL，第二个 tick 的 done===total 会让结果照常返回（不进入 finally 前的
+       * 取消路径），所以这里放 4 条、并发 2，让 slow-1 的 tick 落在工具已 reject 之后。
+       */
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const delay = url.includes('slow') ? 1500 : 100;
+        await new Promise((r) => realSet(r, delay));
+        return new Response(null, { status: 200 });
+      }) as typeof fetch;
+
+      const ctrl = new AbortController();
+      const urls = ['https://fast-0.test/', 'https://slow-1.test/', 'https://fast-2.test/', 'https://slow-3.test/'];
+      const p = executeTool(
+        'check_urls_bulk',
+        JSON.stringify({ urls, maxConcurrent: 2 }),
+        () => ctrl.abort(),
+        ctrl.signal,
+      );
+      await p.then(
+        () => {},
+        () => {},
+      );
+      // 等 slow-1 收尾——它的 tick 就是那条迟到的进度回调
+      await new Promise((r) => realSet(r, 2000));
+      assert.equal(
+        live.size,
+        0,
+        `工具返回后仍留着 ${live.size} 个长定时器（会把进程/Service Worker 吊住）`,
+      );
+    } finally {
+      globalThis.fetch = realFetch;
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+      for (const id of live) realClear(id);
+    }
+  });
+
+  /*
+   * 删除执行的 30s 兜底定时器，在 sendMessage 快速返回时必须清掉。
+   * 否则每条正常路径都留下一个 30s 的活定时器（测试进程被拖住、扩展页被无谓唤醒）。
+   */
+  await okA('确认删除快速返回时，30s 兜底定时器被清理', async () => {
+    const { useAIStore } = await import('../src/stores/aiStore');
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const live = new Set<ReturnType<typeof setTimeout>>();
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      const id = realSet(() => {
+        live.delete(id);
+        (fn as (...a: unknown[]) => void)(...rest);
+      }, ms as number);
+      if ((ms ?? 0) >= 5_000) live.add(id);
+      return id;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+      live.delete(id);
+      return realClear(id);
+    }) as typeof clearTimeout;
+    const prevSend = chrome.runtime.sendMessage;
+    try {
+      const proposal = { id: 'propos-fast', bookmarkId: 'b1', title: 'T', reason: 'r', createdAt: Date.now(), status: 'pending' as const };
+      useAIStore.setState({
+        pendingDeletions: [proposal],
+        conversations: [], activeId: null, messages: [], deletedIds: [], clearedIds: [],
+        streaming: false, streamingMessageId: null,
+      });
+      // background 立刻返回结果（正常路径）
+      chrome.runtime.sendMessage = (async () => ({ type: 'deletions:result', count: 1, failed: [] })) as typeof chrome.runtime.sendMessage;
+      await useAIStore.getState().confirmDeletions(['propos-fast']);
+      assert.equal(live.size, 0, `快速返回后仍留着 ${live.size} 个兜底定时器`);
+    } finally {
+      chrome.runtime.sendMessage = prevSend;
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+      for (const id of live) realClear(id);
+    }
+  });
+
   console.log(`\n全部通过：${passed} 项 ✔`);
 })().catch((e) => {
   console.error('\n❌ 测试失败:', e);

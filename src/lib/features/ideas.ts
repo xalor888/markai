@@ -33,6 +33,13 @@ export interface IdeaEvidence {
   text: string;
   /** 可点开核对的样本书签 id（最多 5 个，避免卡片变成列表） */
   sampleIds?: string[];
+  /**
+   * 样本的 id + 标题，供界面直接渲染成可点击的条目。
+   *
+   * 只有 `sampleIds` 时用户看到的是"影响 37 条"这种数字，必须自己去找；
+   * 带上标题才能在卡片里点一下直接跳到树上那条书签——"可核对"才算真的成立。
+   */
+  samples?: { id: string; title: string }[];
 }
 
 export interface Idea {
@@ -55,6 +62,34 @@ export interface Idea {
   createdAt: number;
   /** 来源：规则 / 模型 */
   source: 'rule' | 'model';
+}
+
+/**
+ * 把一条点子变成发给 Agent 的指令。
+ *
+ * 为什么不能只发 `idea.prompt`：那只是一句自然语言（"帮我检查这 37 条"），
+ * Agent 还得自己重新扫描一遍才能确定是哪 37 条——扫描结果可能和面板上
+ * 用户刚看到的数字不一致（中间新增了书签、规则边界不同）。
+ * 把样本 id 一起带上，Agent 才能从同一批书签接着做。
+ */
+export function ideaToPrompt(idea: Idea): string {
+  const ids = new Set<string>();
+  for (const ev of idea.evidence) {
+    for (const id of ev.sampleIds ?? []) ids.add(id);
+  }
+  const sampleList = [...ids].slice(0, 20);
+  if (sampleList.length === 0) return idea.prompt;
+  return [
+    idea.prompt,
+    '',
+    `这是「点子」面板刚扫描出的同一批样本（书签 id，供你定位，不必再全库重扫）：`,
+    sampleList.map((id) => `- ${id}`).join('\n'),
+    ids.size > sampleList.length
+      ? `（共 ${ids.size} 条相关书签，这里列出前 ${sampleList.length} 条；其余请按同一规则处理。）`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 export type IdeaGenerator = (input: IdeaInput) => Promise<Idea[]> | Idea[];

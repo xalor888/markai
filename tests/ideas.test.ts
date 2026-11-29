@@ -29,7 +29,7 @@ import {
   type CleanupSelection,
 } from '../src/lib/ideas/cleanup';
 import { MODEL_IDEA_LIMIT, MODEL_SAMPLE_LIMIT, parseModelIdeas, sampleTitles } from '../src/lib/ideas/model';
-import type { Idea, IdeaInput } from '../src/lib/features/ideas';
+import { ideaToPrompt, type Idea, type IdeaInput } from '../src/lib/features/ideas';
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
 
@@ -402,6 +402,85 @@ ok('什么都没勾 / 库里没有问题时不生成空指令', () => {
     }),
     '',
   );
+});
+
+/* ── 卡片可核对：样本必须带标题，点一下能定位 ── */
+
+ok('规则点子的样本带 id 与标题（只有 id 的话用户核对不了）', () => {
+  const ideas = generateRuleIdeas({ roots: fixture(), habits: [], seenIds: [], round: 0 }, NOW);
+  const withSamples = ideas.filter((i) => i.evidence.some((e) => (e.samples?.length ?? 0) > 0));
+  assert.ok(withSamples.length > 0, '至少应有一类点子带可点击样本');
+  for (const idea of withSamples) {
+    for (const ev of idea.evidence) {
+      for (const sample of ev.samples ?? []) {
+        assert.ok(sample.id, '样本必须有 id');
+        assert.ok(sample.title, `样本 ${sample.id} 必须有标题`);
+      }
+      // samples 与 sampleIds 必须同源，否则"影响 N 条"和可点的几条对不上
+      assert.deepEqual(
+        (ev.samples ?? []).map((s) => s.id),
+        (ev.sampleIds ?? []).slice(0, (ev.samples ?? []).length),
+      );
+    }
+  }
+});
+
+ok('样本最多 5 条（卡片不能被撑成列表）', () => {
+  const ideas = generateRuleIdeas({ roots: fixture(), habits: [], seenIds: [], round: 0 }, NOW);
+  for (const idea of ideas) {
+    for (const ev of idea.evidence) {
+      assert.ok((ev.samples?.length ?? 0) <= MAX_SAMPLE_IDS);
+      assert.ok((ev.sampleIds?.length ?? 0) <= MAX_SAMPLE_IDS);
+    }
+  }
+});
+
+/* ── 交给 Agent 的指令必须带真实上下文 ── */
+
+ok('ideaToPrompt 把样本 id 一起交给 Agent，不让它重扫全库', () => {
+  const [idea] = generateRuleIdeas({ roots: fixture(), habits: [], seenIds: [], round: 0 }, NOW);
+  assert.ok(idea);
+  const prompt = ideaToPrompt(idea);
+  assert.match(prompt, /书签 id/);
+  for (const id of idea.evidence.flatMap((e) => e.sampleIds ?? [])) {
+    assert.ok(prompt.includes(id), `指令里缺少样本 ${id}`);
+  }
+  // 原始指令必须保留：样本只是附加上下文，不能替换用户的意图
+  assert.ok(prompt.startsWith(idea.prompt));
+});
+
+ok('没有样本时不硬塞一段空清单', () => {
+  const bare: Idea = {
+    id: 'x',
+    kind: 'insight',
+    title: 't',
+    body: 'b',
+    prompt: '帮我看看',
+    affectsWrites: false,
+    effort: 'quick',
+    evidence: [],
+    createdAt: NOW,
+    source: 'model',
+  };
+  assert.equal(ideaToPrompt(bare), '帮我看看');
+});
+
+/* ── 「库很干净」必须与生成器同口径 ── */
+
+ok('只有单域名散落时不能说"库很干净"', () => {
+  const scattered: BNode[] = [
+    folder('1', '书签栏', [
+      folder('a', '设计', [
+        bm('x1', 'Figma A', 'https://figma.com/a', { dateLastUsed: RECENT }),
+        bm('x2', 'Figma B', 'https://figma.com/b', { dateLastUsed: RECENT }),
+      ]),
+      folder('b', '灵感', [bm('x3', 'Figma C', 'https://figma.com/c', { dateLastUsed: RECENT })]),
+      folder('c', '工具', [bm('x4', 'Figma D', 'https://figma.com/d', { dateLastUsed: RECENT })]),
+    ]),
+  ];
+  const ideas = generateRuleIdeas({ roots: scattered, habits: [], seenIds: [], round: 0 }, NOW);
+  assert.ok(ideas.some((i) => i.kind === 'cluster'), '应该识别出单域名散落');
+  assert.equal(libraryLooksClean(scattered, NOW), false, '有 cluster 点子时不能说干净');
 });
 
 console.log(`\n✓ ideas 测试通过：${passed} 项`);

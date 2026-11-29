@@ -82,6 +82,16 @@ function evidence(text: string, ids: string[]): IdeaEvidence {
   return { text, sampleIds: ids.slice(0, MAX_SAMPLE_IDS) };
 }
 
+/** 带标题的样本：卡片里要能点开定位，光有 id 用户核对不了 */
+function evidenceOf(text: string, items: { id: string; title: string }[]): IdeaEvidence {
+  const picked = items.slice(0, MAX_SAMPLE_IDS);
+  return {
+    text,
+    sampleIds: picked.map((i) => i.id),
+    samples: picked.map((i) => ({ id: i.id, title: i.title })),
+  };
+}
+
 function makeIdea(
   partial: Omit<Idea, 'createdAt' | 'source' | 'evidence'> & { evidence: IdeaEvidence[] },
   now: number,
@@ -135,7 +145,8 @@ function staleIdea(roots: BNode[], now: number): Idea | null {
       count: stale.length,
       affectsWrites: true,
       effort: 'quick',
-      evidence: [evidence(`${basis}；样本：${stale.slice(0, 3).map((i) => i.title).join('、')}`, stale.map((i) => i.id))],
+      // 样本标题由卡片单独渲染，这里不再重复列一遍
+      evidence: [evidenceOf(basis, stale)],
     },
     now,
   );
@@ -145,13 +156,13 @@ function staleIdea(roots: BNode[], now: number): Idea | null {
 function duplicateIdea(roots: BNode[], now: number): Idea | null {
   const insights = analyzeLibrary(roots, now);
   if (insights.duplicateGroups === 0) return null;
-  const sampleIds: string[] = [];
+  const sampleItems: { id: string; title: string }[] = [];
   for (const group of insights.duplicates) {
     for (const item of group.items) {
-      if (sampleIds.length >= MAX_SAMPLE_IDS) break;
-      sampleIds.push(item.id);
+      if (sampleItems.length >= MAX_SAMPLE_IDS) break;
+      sampleItems.push({ id: item.id, title: item.title });
     }
-    if (sampleIds.length >= MAX_SAMPLE_IDS) break;
+    if (sampleItems.length >= MAX_SAMPLE_IDS) break;
   }
   const keeper = insights.duplicates[0] ? pickDuplicateKeeper(insights.duplicates[0].items, 'oldest') : null;
   return makeIdea(
@@ -166,7 +177,12 @@ function duplicateIdea(roots: BNode[], now: number): Idea | null {
       count: insights.duplicateExtra,
       affectsWrites: true,
       effort: 'quick',
-      evidence: [evidence(`共 ${insights.duplicateGroups} 组，涉及 ${insights.duplicateExtra} 条多余副本`, sampleIds)],
+      evidence: [
+        evidenceOf(
+          `共 ${insights.duplicateGroups} 组，涉及 ${insights.duplicateExtra} 条多余副本`,
+          sampleItems,
+        ),
+      ],
     },
     now,
   );
@@ -186,12 +202,7 @@ function emptyFolderIdea(roots: BNode[], now: number): Idea | null {
       count: insights.emptyFolders,
       affectsWrites: true,
       effort: 'quick',
-      evidence: [
-        evidence(
-          `样本：${insights.emptyFolderList.slice(0, 3).map((f) => f.title).join('、') || '（无标题）'}`,
-          insights.emptyFolderList.map((f) => f.id),
-        ),
-      ],
+      evidence: [evidenceOf('这些文件夹里没有任何子项', insights.emptyFolderList)],
     },
     now,
   );
@@ -210,13 +221,13 @@ function clusterIdea(roots: BNode[], now: number): Idea | null {
     {
       id: 'cluster',
       kind: 'cluster',
-      title: `${scattered.length} 个站点散落在 3 个以上文件夹`,
+      title: `${scattered.length} 个站点散落在 ${CLUSTER_FOLDER_THRESHOLD} 个以上文件夹`,
       body: `最典型的是 ${domain}：${data.items.length} 条分布在 ${data.paths.size} 个文件夹。合并到一个分类里会好找很多。`,
       prompt: `帮我把散落在多个文件夹里的同站点书签收拢：先从 ${domain} 开始（${data.items.length} 条，${data.paths.size} 个文件夹），列出建议的目标文件夹，等我确认再移动。`,
       count: total,
       affectsWrites: true,
       effort: 'medium',
-      evidence: [evidence(`${domain} 分布在 ${data.paths.size} 个文件夹`, data.items.map((i) => i.id))],
+      evidence: [evidenceOf(`${domain} 分布在 ${data.paths.size} 个文件夹`, data.items)],
     },
     now,
   );
@@ -233,7 +244,7 @@ function unfiledIdea(roots: BNode[], now: number): Idea | null {
   const total = groups.reduce((sum, g) => sum + g.items.length, 0);
   if (total === 0) return null;
   const biggest = [...groups].sort((a, b) => b.items.length - a.items.length)[0]!;
-  const ids = groups.flatMap((g) => g.items.map((i) => i.id));
+  const items = groups.flatMap((g) => g.items);
   return makeIdea(
     {
       id: 'unfiled',
@@ -244,7 +255,7 @@ function unfiledIdea(roots: BNode[], now: number): Idea | null {
       count: total,
       affectsWrites: true,
       effort: 'medium',
-      evidence: [evidence(`「${biggest.rootTitle}」下有 ${biggest.items.length} 条直接子书签`, ids)],
+      evidence: [evidenceOf(`「${biggest.rootTitle}」下有 ${biggest.items.length} 条直接子书签`, items)],
     },
     now,
   );
@@ -279,15 +290,15 @@ export function generateRuleIdeas(input: IdeaInput, now: number = Date.now()): I
   });
 }
 
-/** 供 UI 判断"库很干净"：规则层一条都没有 */
+/**
+ * 供 UI 判断"库很干净"。
+ *
+ * 必须与 `generateRuleIdeas` 同口径：以前这里只查了 4 类，漏掉「单域名散落」，
+ * 于是面板一边显示 cluster 点子、一边说库很干净。这里直接复用生成器，
+ * 以后新增规则也不会再出现这种两套判断。
+ */
 export function libraryLooksClean(roots: BNode[], now: number = Date.now()): boolean {
-  const insights = analyzeLibrary(roots, now);
-  return (
-    insights.duplicateGroups === 0 &&
-    insights.emptyFolders === 0 &&
-    rootLevelBookmarks(roots).reduce((sum, g) => sum + g.items.length, 0) === 0 &&
-    staleIdea(roots, now) === null
-  );
+  return generateRuleIdeas({ roots, habits: [], seenIds: [], round: 0 }, now).length === 0;
 }
 
 /** 冷却表：按 id 记录"最近一次被忽略/展示"的时间，过期即失效 */

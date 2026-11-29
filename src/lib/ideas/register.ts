@@ -43,6 +43,22 @@ export async function clearSeenIdeas(): Promise<void> {
 }
 
 /**
+ * 撤销一条冷却记录（"忽略"点错了要能撤回）。
+ *
+ * 没有这个入口时，误点「忽略」= 这条点子 7 天内消失，而设置页只能"全部清空"。
+ * 一个不可逆的误操作，比没有这个功能更糟。
+ */
+export async function unmarkIdeaSeen(id: string, now: number = Date.now()): Promise<void> {
+  try {
+    const existing = await readSeen(now);
+    const next = existing.filter((r) => r.id !== id);
+    await chrome.storage.local.set({ [IDEAS_SEEN_KEY]: next });
+  } catch {
+    // 写失败只影响"下次还提不提"
+  }
+}
+
+/**
  * 冷却表里还剩多少条（设置页显示用）。
  *
  * 读失败返回 0 而不是抛错：设置页不该因为一个统计数字打不开，

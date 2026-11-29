@@ -11,13 +11,14 @@
  * 事件让"谁发"和"谁执行"解耦，workspace 里只加一个监听即可。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Lightbulb, Loader2, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import { ChevronRight, Lightbulb, Loader2, LocateFixed, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { useConfigStore } from '@/stores/configStore';
-import { generateIdeas, hasIdeaGenerator, type Idea } from '@/lib/features/ideas';
-import { clearSeenIdeas, markIdeaSeen } from '@/lib/ideas/register';
+import { generateIdeas, hasIdeaGenerator, ideaToPrompt, type Idea } from '@/lib/features/ideas';
+import { clearSeenIdeas, markIdeaSeen, unmarkIdeaSeen } from '@/lib/ideas/register';
+import { getMemories } from '@/lib/ai/memory';
 import { useIdeasStore } from '@/stores/ideasStore';
 import { cn } from '@/lib/utils';
 
@@ -36,10 +37,12 @@ function IdeaCard({
   idea,
   onStart,
   onIgnore,
+  onReveal,
 }: {
   idea: Idea;
   onStart: (idea: Idea) => void;
   onIgnore: (idea: Idea) => void;
+  onReveal: (bookmarkId: string) => void;
 }) {
   return (
     <article
@@ -61,10 +64,33 @@ function IdeaCard({
             {idea.source === 'model' && <span className="rounded-sm bg-accent/10 px-1 py-px text-accent">模型</span>}
           </div>
           {idea.evidence.length > 0 && (
-            <ul className="mt-1.5 space-y-0.5">
+            <ul className="mt-1.5 space-y-1">
               {idea.evidence.slice(0, 2).map((ev, i) => (
                 <li key={i} className="text-2xs leading-4 text-muted-foreground/70">
-                  · {ev.text}
+                  <span>· {ev.text}</span>
+                  {/*
+                   * 样本做成可点的条目：这是"点子可信"的唯一硬证据。
+                   * 只显示数字的话，用户还得自己去搜，等于没给依据。
+                   */}
+                  {ev.samples && ev.samples.length > 0 && (
+                    <ul className="mt-1 flex flex-wrap gap-1">
+                      {ev.samples.slice(0, 3).map((sample) => (
+                        <li key={sample.id}>
+                          <button
+                            type="button"
+                            onClick={() => onReveal(sample.id)}
+                            className="flex max-w-[190px] items-center gap-1 rounded-sm border border-border/70 bg-background/60 px-1.5 py-0.5 text-2xs text-foreground/80 transition-colors hover:border-accent/50 hover:bg-accent/10 hover:text-accent"
+                            title={`在树中显示：${sample.title}`}
+                            data-testid={`idea-sample-${idea.id}-${sample.id}`}
+                            aria-label={`在树中显示 ${sample.title}`}
+                          >
+                            <LocateFixed className="h-3 w-3 shrink-0 opacity-70" />
+                            <span className="min-w-0 truncate">{sample.title || '(无标题)'}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </li>
               ))}
             </ul>
@@ -85,6 +111,11 @@ function IdeaCard({
         >
           忽略
         </Button>
+        {/*
+         * 说明「开始」到底做了什么。用户点下去面板就关了，
+         * 不给这句话，他会以为只是把一句话填进输入框、Agent 还得自己找一遍。
+         */}
+        <span className="ml-auto text-2xs text-muted-foreground/70">带上样本交给 Agent</span>
       </div>
     </article>
   );
@@ -108,9 +139,16 @@ export function IdeaPanel() {
       setLoading(true);
       setNote(null);
       try {
+        /*
+         * 习惯（长期记忆）必须真的读出来传下去。
+         * 以前这里写死 `habits: []`，模型增强等于在瞎猜——
+         * 用户明明在「长期记忆」里写了"设计类放 Design 文件夹"，点子却完全不知道。
+         */
+        const memories = await getMemories().catch(() => []);
+        const habits = memories.filter((m) => m.enabled).map((m) => m.content);
         const result = await generateIdeas({
           roots,
-          habits: [],
+          habits,
           seenIds: [],
           round: nextRound,
         });
@@ -135,7 +173,7 @@ export function IdeaPanel() {
   const start = (idea: Idea) => {
     void markIdeaSeen(idea.id);
     setIdeas((prev) => prev.filter((i) => i.id !== idea.id));
-    dispatchPrompt(idea.prompt);
+    dispatchPrompt(ideaToPrompt(idea));
     setOpen(false);
   };
 
@@ -143,6 +181,19 @@ export function IdeaPanel() {
     void markIdeaSeen(idea.id);
     setIgnored((prev) => [idea, ...prev]);
     setIdeas((prev) => prev.filter((i) => i.id !== idea.id));
+  };
+
+  /** 撤销忽略：把点子放回列表，并删掉冷却记录（否则它 7 天内还是不会出现） */
+  const undoIgnore = (idea: Idea) => {
+    void unmarkIdeaSeen(idea.id);
+    setIgnored((prev) => prev.filter((i) => i.id !== idea.id));
+    setIdeas((prev) => (prev.some((i) => i.id === idea.id) ? prev : [idea, ...prev]));
+  };
+
+  /** 点样本 → 在树里定位（同时关掉面板，否则遮罩挡住了树） */
+  const reveal = (bookmarkId: string) => {
+    useBookmarkStore.getState().revealInTree(bookmarkId);
+    setOpen(false);
   };
 
   const refresh = async () => {
@@ -225,7 +276,7 @@ export function IdeaPanel() {
               <section className="space-y-2">
                 <h2 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">现在可做</h2>
                 {actionable.map((idea) => (
-                  <IdeaCard key={idea.id} idea={idea} onStart={start} onIgnore={ignore} />
+                  <IdeaCard key={idea.id} idea={idea} onStart={start} onIgnore={ignore} onReveal={reveal} />
                 ))}
               </section>
             )}
@@ -233,7 +284,7 @@ export function IdeaPanel() {
               <section className="space-y-2">
                 <h2 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">需要 AI</h2>
                 {aiIdeas.map((idea) => (
-                  <IdeaCard key={idea.id} idea={idea} onStart={start} onIgnore={ignore} />
+                  <IdeaCard key={idea.id} idea={idea} onStart={start} onIgnore={ignore} onReveal={reveal} />
                 ))}
               </section>
             )}
@@ -247,7 +298,15 @@ export function IdeaPanel() {
                   >
                     <Trash2 className="h-3 w-3 shrink-0 text-muted-foreground/60" />
                     <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">{idea.title}</span>
-                    <span className="shrink-0 text-2xs text-muted-foreground/60">7 天内不再出现</span>
+                    <button
+                      type="button"
+                      onClick={() => undoIgnore(idea)}
+                      className="shrink-0 rounded-sm px-1.5 py-px text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      data-testid={`idea-undo-${idea.id}`}
+                      aria-label={`撤销忽略：${idea.title}`}
+                    >
+                      撤销
+                    </button>
                   </div>
                 ))}
               </section>

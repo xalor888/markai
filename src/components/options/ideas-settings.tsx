@@ -42,7 +42,7 @@ export function IdeasSettingsSection() {
       id="ideas"
       icon={Lightbulb}
       title="点子"
-      description="观察书签库，提几个现在就能做的事。规则点子永远可用，模型只做增强。"
+      description="根据书签库给出可执行的建议。规则始终可用，模型只做补充。"
       keywords="点子 建议 主动 idea suggestion 冷却 忽略"
     >
       <SettingRow
@@ -50,8 +50,8 @@ export function IdeasSettingsSection() {
         keywords="来源 规则 模型 AI 增强"
         hint={
           aiReady
-            ? '规则 + 模型增强：规则先出结果，模型最多再补 3 条；模型失败只会少一部分，不会让面板空白。'
-            : '当前只显示规则点子（老旧、重复、空文件夹、散落、断链、未分类）。配好 AI 服务后会额外补模型点子。'
+            ? '规则先出结果，模型最多再补 3 条；模型失败时只少这几条，面板照常显示。'
+            : '只用本地规则：老旧、重复、空文件夹、散落、断链、未分类。配好 AI 服务后会补充模型建议。'
         }
         action={
           <span
@@ -63,14 +63,14 @@ export function IdeasSettingsSection() {
         }
       >
         <p className="text-2xs leading-4 text-muted-foreground">
-          每条点子都带真实统计与样本书签 id，点开就能核对；「开始」只是把指令填进 Agent 输入框。
+          每条都带统计和样本书签，点开可核对。「开始」会把指令填进 Agent 输入框。
         </p>
       </SettingRow>
 
       <SettingRow
         label="冷却表"
         keywords="冷却 忽略 已处理 重置 reset"
-        hint={`忽略或开始过的点子 ${COOLDOWN_DAYS} 天内不再出现。清空后，下次打开面板会重新看到全部。`}
+        hint={`忽略或开始过的点子 ${COOLDOWN_DAYS} 天内不再出现。清空后会重新显示。`}
         action={
           <Button
             size="sm"
@@ -86,17 +86,17 @@ export function IdeasSettingsSection() {
         }
       >
         <p className="text-2xs text-muted-foreground" data-testid="ideas-seen-count">
-          {seenCount === null ? '正在读取…' : seenCount === 0 ? '还没有忽略或开始过任何点子。' : `${seenCount} 条仍在冷却期内。`}
+          {seenCount === null ? '正在读取…' : seenCount === 0 ? '暂无。' : `${seenCount} 条在冷却期内。`}
         </p>
       </SettingRow>
 
       <SettingRow
-        label="删除永远需要确认"
+        label="删除确认"
         keywords="删除 安全 确认 闸门"
-        hint="点子与简单清理只会生成指令或暂存方案；真正删除仍走「待删清单」或暂存卡片，由你确认。"
+        hint="点子和简单清理只生成指令或方案，删除仍由你在「待删清单」确认。"
       >
         <p className="text-2xs text-muted-foreground">
-          这一节没有「直接删」开关：点子只能把可改的指令填进输入框，清理只能生成待确认方案。
+          这里没有自动删除开关。点子只填指令，清理只生成待确认方案。
         </p>
       </SettingRow>
     </SettingsSection>

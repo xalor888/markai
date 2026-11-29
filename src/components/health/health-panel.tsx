@@ -200,8 +200,8 @@ export function HealthPanel() {
       )}
 
       <p className="text-2xs leading-4 text-muted-foreground/70">
-        修复只动 MarkAI 自己的配置与记录，<strong className="font-medium text-muted-foreground">不会移动或删除你的任何书签</strong>。
-        涉及书签结构的问题只会在上面报告，由你决定怎么处理。
+        自动修复只改 MarkAI 自己的配置和记录，<strong className="font-medium text-muted-foreground">不会移动或删除书签</strong>。
+        书签结构问题只报告，由你决定。
       </p>
     </div>
   );

@@ -27,8 +27,8 @@ import { compressImageFile } from '@/lib/ui/image-upload';
 import { cn } from '@/lib/utils';
 
 const DENSITY_OPTIONS: { id: 'compact' | 'cozy'; label: string; hint: string }[] = [
-  { id: 'compact', label: '紧凑', hint: '侧边栏默认，一屏放更多行' },
-  { id: 'cozy', label: '宽松', hint: '行距更大，适合触控与阅读' },
+  { id: 'compact', label: '紧凑', hint: '行距较小' },
+  { id: 'cozy', label: '宽松', hint: '行距较大' },
 ];
 
 /** 单选控件通用外观：与 ThemeCards 的边框/选中态同一套 token */
@@ -130,11 +130,11 @@ export function AppearanceSettingsSection() {
       id="appearance"
       icon={Palette}
       title="外观"
-      description="强调色、背景、玻璃与动效。改动即时生效，并同步到已打开的侧边栏。"
+      description="强调色、背景、玻璃和动效。修改后立即生效，并同步到已打开的侧边栏。"
       keywords="外观 主题 颜色 强调色 背景 壁纸 图片 动效 动画 玻璃 密度 appearance theme glass wallpaper"
       footer={
         <div className="flex items-center justify-between gap-3">
-          <p className="text-2xs text-muted-foreground">写入本机；不会上传到任何服务器。</p>
+          <p className="text-2xs text-muted-foreground">仅保存在本机，不上传。</p>
           <Button
             type="button"
             variant="outline"
@@ -153,7 +153,7 @@ export function AppearanceSettingsSection() {
         label="界面主题"
         keywords="主题 外观 theme dark light 系统"
         wide
-        hint="跟随系统会随 macOS / Windows 的深浅模式自动切换。"
+        hint="跟随系统的深浅模式自动切换。"
       >
         <ThemeCards />
       </SettingRow>
@@ -162,7 +162,7 @@ export function AppearanceSettingsSection() {
         label="强调色"
         keywords="强调色 主题色 accent 颜色 色板"
         wide
-        hint="按钮、选中态与焦点环共用这一个颜色；语义色（成功/危险）不跟着变。"
+        hint="用于按钮、选中态和焦点环。成功与危险色不随之改变。"
       >
         <div role="radiogroup" aria-label="强调色" className="flex flex-wrap gap-1.5">
           {ACCENT_PRESETS.map((preset) => {
@@ -195,7 +195,7 @@ export function AppearanceSettingsSection() {
         label="背景"
         keywords="背景 壁纸 极光 网格 图片 background wallpaper"
         wide
-        hint="自定义图片会先压到长边 1920px、800KB 以内再保存。"
+        hint="自定义图片会压缩到长边 1920px、800KB 以内。"
       >
         <div role="radiogroup" aria-label="背景样式" className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
           {BACKGROUND_OPTIONS.map((opt) => {
@@ -228,7 +228,7 @@ export function AppearanceSettingsSection() {
           htmlFor={urlInputId}
           keywords="图片 链接 上传 壁纸 image url upload"
           wide
-          hint="可以粘贴图片链接，或从本地选一张图（本地图会压缩后存成 data URL）。"
+          hint="可粘贴图片链接，或选择本地图片（会压缩后保存）。"
         >
           <div className="space-y-2">
             <div className="flex items-center gap-1.5">
@@ -315,7 +315,7 @@ export function AppearanceSettingsSection() {
         label="背景压暗"
         keywords="压暗 暗度 遮罩 dim fade 背景"
         wide
-        hint="图片/渐变越亮，小字越难读；这个值直接乘进遮罩。"
+        hint="调整背景遮罩的暗度，数值越高文字对比越强。"
       >
         <div data-testid="appearance-dim-slider" className="flex items-center gap-3">
           <Slider
@@ -336,7 +336,7 @@ export function AppearanceSettingsSection() {
         label="玻璃强度"
         keywords="玻璃 模糊 透明度 glass blur 性能"
         wide
-        hint="越高越透、模糊越重；0 = 近实心（弱机与省电场景）。"
+        hint="越高越透明、模糊越强。0 为接近实心。"
       >
         <div data-testid="appearance-glass-slider" className="flex items-center gap-3">
           <Slider
@@ -353,7 +353,7 @@ export function AppearanceSettingsSection() {
         </div>
       </SettingRow>
 
-      <SettingRow label="动效" keywords="动效 动画 过渡 motion animation 减弱" wide hint="关闭后仍保留焦点环，不影响键盘操作。">
+      <SettingRow label="动效" keywords="动效 动画 过渡 motion animation 减弱" wide hint="关闭后仍保留焦点环。">
         <div role="radiogroup" aria-label="动效强度" className="grid grid-cols-3 gap-1.5">
           {MOTION_OPTIONS.map((opt) => (
             <button
@@ -373,7 +373,7 @@ export function AppearanceSettingsSection() {
         </div>
       </SettingRow>
 
-      <SettingRow label="界面密度" keywords="密度 紧凑 宽松 density compact cozy 行距" wide hint="只影响列表与设置行的间距，不改字号。">
+      <SettingRow label="界面密度" keywords="密度 紧凑 宽松 density compact cozy 行距" wide hint="调整列表和设置行的间距，不改字号。">
         <div role="radiogroup" aria-label="界面密度" className="grid grid-cols-2 gap-1.5">
           {DENSITY_OPTIONS.map((opt) => (
             <button
@@ -397,7 +397,7 @@ export function AppearanceSettingsSection() {
         label="预览"
         keywords="预览 preview 示例"
         wide
-        hint="用真实组件片段（不是截图）：迷你侧栏 + 玻璃卡片 + 按钮。"
+        hint="实时预览，与页面使用同一套组件。"
       >
         <div
           data-testid="appearance-preview"
@@ -430,7 +430,7 @@ export function AppearanceSettingsSection() {
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="rounded-md border border-border bg-card px-2 py-1.5">
                 <p className="text-2xs font-medium text-foreground">玻璃卡片</p>
-                <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">11px 小字也不会被模糊吃掉。</p>
+                <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">11px 小字仍清晰可读。</p>
               </div>
               <span
                 role="presentation"

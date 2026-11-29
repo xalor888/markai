@@ -615,9 +615,9 @@ export function ConfigForm() {
               <p className="text-xs font-semibold text-foreground">三步开始用</p>
               <ol className="mt-1.5 space-y-1 text-2xs leading-4 text-muted-foreground">
                 {[
-                  '选服务商：国内网络建议 DeepSeek 或 Moonshot Kimi；本地无成本用 Ollama',
-                  '填 API Key：只存在这台电脑的浏览器里，请求由后台直连服务商',
-                  '点下面的「测试连接」，通过后打开书签页（或浏览器侧边栏）就能开始整理',
+                  '选服务商：国内网络可用 DeepSeek 或 Moonshot Kimi；本地可用 Ollama',
+                  '填 API Key：只保存在本机浏览器，请求直接发往服务商',
+                  '点「测试连接」，通过后打开书签页或侧边栏即可使用',
                 ].map((text, i) => (
                   <li key={text} className="flex gap-2">
                     <span className="mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-card text-2xs font-medium text-accent">
@@ -639,7 +639,7 @@ export function ConfigForm() {
         id="health"
         icon={ShieldCheck}
         title="健康检查"
-        description="一眼看清扩展、权限、存储与 AI 连接有没有问题；能修的就地修，不能修的给你一份可复制的诊断。"
+        description="检查扩展、权限、存储和 AI 连接。能自动修复的在这里修，其余给出诊断报告。"
         keywords="健康 体检 诊断 health diagnostics 修复"
       >
         {/*
@@ -658,7 +658,7 @@ export function ConfigForm() {
           id="ai"
           icon={Plug}
           title="AI 服务"
-          description="决定这个 Agent 用谁的大脑。兼容 OpenAI 协议的官方端点、中转站与本地 Ollama 都可以。"
+          description="Agent 使用的模型服务。支持 OpenAI 兼容端点、中转站和本地 Ollama。"
           keywords="AI 服务 模型 provider 提供商 api key base url 密钥 端点 连接 测试"
           badge={
             <Badge variant="outline">
@@ -683,7 +683,7 @@ export function ConfigForm() {
                   <span className="min-w-0">{testResult.message}</span>
                 </span>
               ) : (
-                <span className="text-2xs text-muted-foreground">保存即生效；测试使用表单里当前的配置。</span>
+                <span className="text-2xs text-muted-foreground">修改立即保存。测试连接使用当前填写的配置。</span>
               )}
             </div>
           }
@@ -721,7 +721,7 @@ export function ConfigForm() {
             label="Base URL"
             htmlFor="base-url"
             keywords="base url 地址 端点 endpoint 网关 中转 ollama"
-            hint="兼容 OpenAI 协议；本地 Ollama 默认 http://localhost:11434/v1"
+            hint="OpenAI 兼容地址。本地 Ollama 一般是 http://localhost:11434/v1"
             controlClassName="sm:w-80"
           >
             <Input
@@ -744,7 +744,7 @@ export function ConfigForm() {
               label="API Key"
               htmlFor="api-key"
               keywords="api key 密钥 令牌 token apikey"
-              hint="只写进这台电脑的浏览器本地存储；不会同步到云端。"
+              hint="保存在本机浏览器，不会同步到云端。"
               controlClassName="sm:w-80"
             >
               <div className="relative w-full">
@@ -781,7 +781,7 @@ export function ConfigForm() {
             hint={
               remoteModels.length > 0
                 ? `已拉取 ${remoteModels.length} 个模型，可在输入框下拉选择。`
-                : '可以直接输入模型名；也可以从服务商拉取列表。'
+                : '可直接输入，也可从服务商拉取列表。'
             }
             action={
               <InlineAction
@@ -958,7 +958,7 @@ export function ConfigForm() {
             wide
             hint={
               <>
-                决定聊天里附的图会不会发给模型。
+                聊天中的图片是否发送给模型。
                 {visionCatalogHint && <span className="mt-0.5 block text-muted-foreground/80">{visionCatalogHint}</span>}
               </>
             }
@@ -971,9 +971,9 @@ export function ConfigForm() {
                 data-testid="vision-support"
               >
                 {[
-                  { value: 'auto' as const, label: '跟随模型', title: '目录能判断就按目录，查不到就带图试一次' },
-                  { value: 'supported' as const, label: '支持看图', title: '始终带图发送（目录说没有也照发）' },
-                  { value: 'unsupported' as const, label: '不支持看图', title: '发之前就去掉图片，只发文字' },
+                  { value: 'auto' as const, label: '跟随模型', title: '目录可判断时按目录，否则带图试一次' },
+                  { value: 'supported' as const, label: '支持看图', title: '始终带图发送' },
+                  { value: 'unsupported' as const, label: '不支持看图', title: '发送前去掉图片' },
                 ].map((opt) => {
                   const selected = chosenVision === opt.value;
                   return (
@@ -998,10 +998,10 @@ export function ConfigForm() {
               </div>
               <p className="text-2xs leading-4 text-muted-foreground">
                 {chosenVision === 'unsupported'
-                  ? '发图时会直接去掉图片、只发文字，并在聊天里提示一次——不再先吃一个 400。'
+                  ? '发送前去掉图片，只发文字，并在聊天里提示一次。'
                   : chosenVision === 'supported'
-                    ? '始终带图发送。端点若确实不认图，仍会在 400 后自动去图重发一次。'
-                    : '目录里有这个模型就按它的能力决定；查不到（自定义网关 / 本地模型）就带图试一次，被拒再降级。'}
+                    ? '始终带图发送。端点不支持时，收到 400 后自动去图重发一次。'
+                    : '目录中有该模型时按目录判断；查不到（自定义网关 / 本地模型）则带图试一次，失败后降级。'}
               </p>
             </div>
           </SettingRow>
@@ -1014,15 +1014,15 @@ export function ConfigForm() {
             hint={
               preset?.sessionHeader ? (
                 <>
-                  已自动带上 <code className="text-foreground">{preset.sessionHeader}</code>
-                  （每个安装一个稳定 ID，不用手填；服务端靠它把同一会话路由到同一节点、让提示缓存生效）。 下面只填服务商额外要求的头，每行一条{' '}
+                  已自动带上 <code className="text-foreground">{preset.sessionHeader}</code>（用于会话路由和提示缓存）。
+                  下面只填服务商额外要求的头，每行一条{' '}
                   <code className="text-foreground">Name: Value</code>。
                 </>
               ) : (
                 <>
-                  有些网关在标准协议之外要求额外请求头（例如 OpenCode Go 的{' '}
-                  <code className="text-foreground">x-opencode-session</code>，缺了直接 400）。 每行一条{' '}
-                  <code className="text-foreground">Name: Value</code>；空行与 <code className="text-foreground">#</code> 开头的行忽略。
+                  部分网关要求额外请求头（例如 OpenCode Go 的{' '}
+                  <code className="text-foreground">x-opencode-session</code>，缺失会返回 400）。 每行一条{' '}
+                  <code className="text-foreground">Name: Value</code>；空行和 <code className="text-foreground">#</code> 开头的行忽略。
                 </>
               )
             }
@@ -1060,8 +1060,8 @@ export function ConfigForm() {
             onCheckedChange={(v) => void update({ organizeStaging: v })}
             hint={
               config.organizeStaging ?? true
-                ? '开着：Agent 的新分类先放进书签栏的「自动整理」里，你在「整理记录」里点「应用」才搬进你的文件夹——也可以选择放到书签栏、挑任意文件夹，或者放弃让书签回原位。'
-                : '已关闭：整理会**直接写进**你的文件夹（老行为）。分类习惯已经认可的话才建议关。'
+                ? '新分类先放进书签栏的「自动整理」，在「整理记录」里点「应用」后才落位。可落到原文件夹、书签栏或指定文件夹。'
+                : '整理直接写进原文件夹，不经过暂存确认。'
             }
           />
         </SettingsSection>
@@ -1078,7 +1078,7 @@ export function ConfigForm() {
           id="context"
           icon={SlidersHorizontal}
           title="上下文与预算"
-          description="一次对话能带多少历史、什么时候开始压缩。数字来自模型本身，不确定就跟随模型。"
+          description="对话能带多少历史，以及何时压缩。默认跟随模型。"
           keywords="上下文 窗口 context window token 预算 压缩 threshold"
         >
           <SettingRow
@@ -1101,12 +1101,11 @@ export function ConfigForm() {
             hint={
               isAuto ? (
                 <>
-                  当前<strong className="text-foreground">跟随模型</strong>：
-                  {config.model || preset?.defaultModel || '未选模型'} → {autoHint}。不确定就别手动填。
+                  跟随模型：{config.model || preset?.defaultModel || '未选模型'} → {autoHint}
                 </>
               ) : (
                 <>
-                  已手动设为 {Math.round((config.contextWindow ?? 0) / 1000)}K，该模型已知 {autoHint}。填错会让请求超出真实窗口。
+                  手动设为 {Math.round((config.contextWindow ?? 0) / 1000)}K（模型已知 {autoHint}）。过大会超出模型窗口。
                 </>
               )
             }
@@ -1140,7 +1139,7 @@ export function ConfigForm() {
             htmlFor="compress-threshold"
             keywords="压缩 阈值 compress threshold 摘要 预算"
             wide
-            hint="用量达到「上下文长度 × 阈值」时，把早期消息压缩为摘要（需开启下方自动压缩）。"
+            hint="用量达到「上下文长度 × 阈值」时压缩早期消息，需开启下方自动压缩。"
           >
             <div className="flex items-center gap-3">
               <Slider
@@ -1166,7 +1165,7 @@ export function ConfigForm() {
             keywords="自动压缩 compress 摘要"
             checked={config.autoCompress ?? false}
             onCheckedChange={(v) => void update({ autoCompress: v })}
-            hint={config.autoCompress ? '长对话会自动摘要早期消息' : '关闭（长会话可能超出模型窗口）'}
+            hint={config.autoCompress ? '长对话会摘要早期消息。' : '关闭后长会话可能超出模型窗口。'}
           />
         </SettingsSection>
       </ErrorBoundary>
@@ -1177,7 +1176,7 @@ export function ConfigForm() {
           id="agent"
           icon={Zap}
           title="Agent 行为"
-          description="它动手之前要不要问、删除怎么确认、新书签怎么整理。默认值都偏保守。"
+          description="执行前的确认、删除方式和新书签整理。"
           keywords="agent 行为 删除 确认 计划 plan 整理 自动 organize"
           footer={
             <button
@@ -1185,7 +1184,7 @@ export function ConfigForm() {
               onClick={() => void openUrl(chrome.runtime.getURL('page.html#organize'))}
               className="flex items-center gap-1 text-2xs text-accent transition-colors hover:underline"
             >
-              查看整理记录与补整理
+              查看整理记录
               <ArrowUpRight className="h-3 w-3" />
             </button>
           }
@@ -1197,7 +1196,7 @@ export function ConfigForm() {
             hint={
               config.deleteMode === 'auto'
                 ? '⚠ 删除提议与「删除全部」将立即执行，不再经过界面确认。'
-                : 'Agent 只提交删除提议，你确认后才真正删除。'
+                : 'Agent 只提交删除提议，你确认后才删除。'
             }
           >
             <Select
@@ -1217,8 +1216,8 @@ export function ConfigForm() {
             onCheckedChange={(v) => void update({ planMode: v })}
             hint={
               config.planMode
-                ? 'Agent 改动书签前会先列计划等你确认；删除提议仍按上面的确认设置处理。'
-                : 'Agent 直接执行移动/新建/重命名（可用「撤销本次操作」回退）。'
+                ? '改动书签前先列计划等你确认。删除仍按上面的设置。'
+                : '直接执行移动、新建、重命名，可用「撤销本次操作」回退。'
             }
           />
 
@@ -1229,8 +1228,8 @@ export function ConfigForm() {
             onCheckedChange={(v) => void update({ autoOrganizeNew: v })}
             hint={
               config.autoOrganizeNew ?? true
-                ? '收藏新页面后自动识别并归类：先认你已有的分类，认不出就问你（或留在原地，绝不替你新建按域名的文件夹）。每一步都能在「整理记录」里看见并撤销。'
-                : '关闭：新书签保持在你放的位置，需要手动整理（可随时在「整理记录」里补整理）'
+                ? '收藏后自动归类，优先用已有文件夹；认不出就留在原地，可在「整理记录」撤销。'
+                : '关闭后新书签留在原地，可在「整理记录」里补整理。'
             }
           />
 
@@ -1244,8 +1243,8 @@ export function ConfigForm() {
               onCheckedChange={(v) => void update({ autoOrganizeAi: v })}
               hint={
                 config.autoOrganizeAi ?? true
-                  ? '认不出归属时会问一次模型（每次收藏最多一次请求）。关闭后只用本地规则与域名，不发任何网址。'
-                  : '已关闭：只用本地规则（站点名 / 类别匹配）与域名兜底，收藏动作不会向服务商发送网址。'
+                  ? '认不出归属时问一次模型，每次收藏最多一次请求；关闭后只用本地规则，不发送网址。'
+                  : '关闭：只用本地规则和域名判断，不向服务商发送网址。'
               }
             />
           )}
@@ -1258,7 +1257,7 @@ export function ConfigForm() {
           id="memory"
           icon={Brain}
           title="长期记忆"
-          description="记录你的整理偏好与规则（如「技术类按语言分类」「不要动工作文件夹」）。整理书签时自动遵守，跨会话持续生效。"
+          description="整理偏好和规则，整理时自动遵守。例如「技术类按语言分类」。"
           keywords="记忆 memory 偏好 规则 习惯 长期"
           badge={<Badge variant="outline">{memories.filter((m) => m.enabled).length} 条生效</Badge>}
         >
@@ -1301,7 +1300,7 @@ export function ConfigForm() {
             label="记忆列表"
             keywords="记忆 memory 列表 启用 停用 删除"
             wide
-            hint={memories.length > 0 ? '停用的记忆仍然保留，只是不参与整理决策。' : undefined}
+            hint={memories.length > 0 ? '停用的记忆会保留，但不参与整理。' : undefined}
           >
             {memories.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-2xs text-muted-foreground">
@@ -1372,14 +1371,14 @@ export function ConfigForm() {
           id="personalize"
           icon={Sparkles}
           title="个性化"
-          description="只影响它怎么说话，不影响它做什么。三个值都真的会被带进提示词。"
+          description="只影响说话方式，不影响执行。"
           keywords="个性化 称呼 名字 详略 verbosity 主动 proactivity persona"
         >
           <SettingRow
             label="称呼"
             htmlFor="address-name"
             keywords="称呼 名字 昵称 address name"
-            hint="留空 = 不称呼（不会自作主张叫「主人」）"
+            hint="留空则不称呼。"
           >
             <Input
               id="address-name"
@@ -1391,7 +1390,7 @@ export function ConfigForm() {
             />
           </SettingRow>
 
-          <SettingRow label="回答详略" htmlFor="verbosity" keywords="详略 长度 verbosity concise detailed" hint="只影响回答长度，不影响它做什么。">
+          <SettingRow label="回答详略" htmlFor="verbosity" keywords="详略 长度 verbosity concise detailed" hint="只影响回答长度。">
             <Select
               id="verbosity"
               value={config.verbosity ?? 'normal'}
@@ -1403,7 +1402,7 @@ export function ConfigForm() {
             </Select>
           </SettingRow>
 
-          <SettingRow label="主动程度" htmlFor="proactivity" keywords="主动 proactivity 建议 安静" hint="「主动」时它会提一条具体建议；「安静」时只在你问的时候说。">
+          <SettingRow label="主动程度" htmlFor="proactivity" keywords="主动 proactivity 建议 安静" hint="「主动」会提一条建议；「安静」只在被问时说。">
             <Select
               id="proactivity"
               value={config.proactivity ?? 'normal'}
@@ -1443,7 +1442,7 @@ export function ConfigForm() {
           id="data"
           icon={Database}
           title="数据管理"
-          description="把书签带走，或把本地对话与撤销记录清干净。清空动作都不会动你的书签。"
+          description="导出书签，或清空本地对话与撤销记录。清空不影响书签。"
           keywords="数据 导出 备份 清空 export json html 隐私"
         >
           {/*
@@ -1511,7 +1510,7 @@ export function ConfigForm() {
         id="security"
         icon={ShieldCheck}
         title="安全机制"
-        description={'三条边界，避免“以为它不会做”和“以为它做不到”。'}
+        description="密钥存储、删除权限，以及自定义 Base URL 和中转的去向。"
         keywords="安全 隐私 key 权限 删除 privacy security"
       >
         <ul className="space-y-2.5 px-5 py-4 text-2xs leading-4 text-muted-foreground">
@@ -1521,8 +1520,8 @@ export function ConfigForm() {
           </li>
           <li className="flex gap-2">
             <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" />
-            内置预设（OpenAI / DeepSeek / Moonshot / 智谱 / Ollama / OpenCode）都是服务商官方地址。 若你选了「自定义」并填了自己的
-            Base URL，请求就会经过「那个」地址—— 它是不是中转、由谁运营，只有你自己知道，请只填你信任的端点。
+            内置预设（OpenAI / DeepSeek / Moonshot / 智谱 / Ollama / OpenCode）都是服务商官方地址。选「自定义」并填写 Base URL 时，
+            请求会经过该地址；若是中转，运营方由你自己确认，请只填信任的端点。
           </li>
           <li className="flex gap-2">
             <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" />
@@ -1560,7 +1559,7 @@ export function ConfigForm() {
         open={confirmClear}
         onOpenChange={setConfirmClear}
         title="清空本地数据"
-        description="将删除全部聊天记录、待删清单与撤销记录（撤销记录里含被删书签的快照）。不影响书签本身，此操作不可撤销。"
+        description="删除全部聊天记录、待删清单和撤销记录。不影响书签，不可撤销。"
         footer={
           <>
             <Button variant="ghost" size="sm" onClick={() => setConfirmClear(false)} autoFocus>
@@ -1585,7 +1584,7 @@ export function ConfigForm() {
         open={confirmClearMemories}
         onOpenChange={setConfirmClearMemories}
         title="清空全部长期记忆"
-        description={`将删除全部 ${memories.length} 条长期记忆（偏好、规则与习惯）。Agent 此后将不再遵守这些约定，此操作不可撤销。`}
+        description={`删除全部 ${memories.length} 条长期记忆。之后 Agent 不再遵守这些约定，不可撤销。`}
         footer={
           <>
             <Button variant="ghost" size="sm" onClick={() => setConfirmClearMemories(false)} autoFocus>

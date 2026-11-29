@@ -60,16 +60,16 @@ export const ACCENT_PRESETS: { id: AccentPreset; label: string; swatch: string }
 ];
 
 export const BACKGROUND_OPTIONS: { id: BackgroundKind; label: string; hint: string }[] = [
-  { id: 'none', label: '纯色', hint: '最省电，文字对比最稳' },
-  { id: 'aurora', label: '极光', hint: '缓慢流动的柔和渐变' },
-  { id: 'mesh', label: '网格', hint: '细网格，像工程图纸' },
-  { id: 'image', label: '自定义图片', hint: '支持粘贴图片链接或本地上传' },
+  { id: 'none', label: '纯色', hint: '无动画，对比度最高' },
+  { id: 'aurora', label: '极光', hint: '缓慢流动的渐变' },
+  { id: 'mesh', label: '网格', hint: '细线网格' },
+  { id: 'image', label: '自定义图片', hint: '粘贴链接或上传本地图片' },
 ];
 
 export const MOTION_OPTIONS: { id: MotionLevel; label: string; hint: string }[] = [
-  { id: 'full', label: '完整', hint: '全部过渡与入场动画' },
-  { id: 'calm', label: '克制', hint: '只保留状态变化的过渡' },
-  { id: 'off', label: '关闭', hint: '不播放任何动画（也适合录屏/低配机）' },
+  { id: 'full', label: '完整', hint: '全部过渡和入场动画' },
+  { id: 'calm', label: '克制', hint: '只保留状态变化过渡' },
+  { id: 'off', label: '关闭', hint: '不播放动画' },
 ];
 
 /** 只接受可安全渲染的图片地址：data:image / http(s) / 扩展内资源 */

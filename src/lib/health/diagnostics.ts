@@ -83,7 +83,7 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
       severity: 'critical',
       title: '读不到配置',
       detail: snapshot.configError,
-      manualHint: '在设置页重新填一次服务商与 API Key。若反复失败，导出诊断报告后反馈。',
+      manualHint: '重新填写服务商与 API Key；仍失败可导出诊断报告。',
     });
   }
 
@@ -99,7 +99,7 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'config',
         severity: 'high',
         title: 'AI 服务还没配完',
-        detail: `缺少：${missing.join(' / ')}。在此之前，自动整理只会用本地规则，对话功能会直接失败。`,
+        detail: `缺少：${missing.join(' / ')}。补齐前，自动整理只用本地规则，对话不可用。`,
         /*
          * 只有在**确实有字段可自动补**时才给修复按钮。
          *
@@ -119,8 +119,8 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
          * 结论：这个按钮要么不出现，一出现就必然点了没用。
          */
         manualHint: missing.includes('API Key')
-          ? '到服务商后台复制一个 Key 填进来。'
-          : '在设置页把这两项补齐即可。',
+          ? '到服务商后台复制 Key 填入。'
+          : '在设置页补齐这两项。',
       });
     }
 
@@ -156,7 +156,7 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         detail: headers.errors.slice(0, 3).join('；'),
         count: headers.errors.length,
         fix: { action: 'config.drop-bad-headers', label: '删掉写错的行' },
-        manualHint: '格式是每行一条 `Name: Value`，空行与 # 开头的行会被忽略。',
+        manualHint: '每行一条 `Name: Value`，空行和 # 开头的行忽略。',
       });
     }
   }
@@ -175,8 +175,8 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'permission',
         severity: 'critical',
         title: '缺少必要权限',
-        detail: `缺少：${missing.map((m) => m.label).join(' / ')}。缺权限时相关功能会静默失效。`,
-        manualHint: '在 chrome://extensions 里重新加载扩展；若仍缺少，卸载后重装。',
+        detail: `缺少：${missing.map((m) => m.label).join(' / ')}。相关功能会失效。`,
+        manualHint: '在 chrome://extensions 重新加载扩展；仍缺少则重装。',
       });
     }
   }
@@ -192,10 +192,10 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'undo',
         severity: 'high',
         title: `${corrupt} 个撤销点已损坏`,
-        detail: '结构不完整，点「撤销」会失败或什么都撤不回。',
+        detail: '结构不完整，撤销会失败。',
         count: corrupt,
         fix: { action: 'undo.drop-corrupt', label: '清理损坏的撤销点' },
-        manualHint: '清理只删坏掉的那几条，正常的撤销记录一条不动。',
+        manualHint: '只删除损坏的记录，其余保留。',
       });
     }
     if (usable.length > MAX_UNDO_POINTS) {
@@ -204,7 +204,7 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'undo',
         severity: 'medium',
         title: `撤销点超出保留上限（${usable.length}/${MAX_UNDO_POINTS}）`,
-        detail: '超出的部分会被截断，更早的整理将无法回退。',
+        detail: '超出的部分会被截断，更早的整理无法回退。',
         count: usable.length - MAX_UNDO_POINTS,
         fix: { action: 'undo.trim-overflow', label: `保留最近 ${MAX_UNDO_POINTS} 个` },
       });
@@ -227,7 +227,7 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'log',
         severity: 'low',
         title: `${corrupt} 条整理记录格式异常`,
-        detail: '这些记录不会显示在面板里，也不影响书签本身。',
+        detail: '这些记录不会显示，也不影响书签。',
         count: corrupt,
         fix: { action: 'log.trim-limit', label: '清理异常记录' },
       });
@@ -265,7 +265,7 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'log',
         severity: 'medium',
         title: `${orphan.length} 条记录已经无法撤销`,
-        detail: '它们对应的撤销点已被上限挤掉。标记之后，面板上不会再显示一个点了没用的「撤销」。',
+        detail: '对应的撤销点已被清理，标记后不再显示无效的「撤销」。',
         count: orphan.length,
         fix: { action: 'log.mark-orphan', label: '标记为不可撤销' },
       });
@@ -281,9 +281,9 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'bookmarks',
         severity: 'high',
         title: `${bm.orphaned} 个书签找不到父文件夹`,
-        detail: '它们不会出现在任何树里，但仍占着数据库。通常是别的工具异常写入留下的。',
+        detail: '不会出现在书签树里，但仍占用数据。',
         count: bm.orphaned,
-        manualHint: '这类数据需要你自己确认后再处理；MarkAI 不会替你删书签。',
+        manualHint: '确认后自行处理，MarkAI 不会删除书签。',
       });
     }
     if (bm.duplicateNameGroups > 0) {
@@ -292,9 +292,9 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'bookmarks',
         severity: 'medium',
         title: `${bm.duplicateNameGroups} 组同名文件夹`,
-        detail: '同一个父目录下有同名文件夹，归类时容易选错那个。',
+        detail: '同一目录下有同名文件夹，归类时容易选错。',
         count: bm.duplicateNameGroups,
-        manualHint: '在书签树里手动合并。MarkAI 不会自动合并——那会动到你的结构。',
+        manualHint: '在书签树里手动合并，MarkAI 不会自动改动。',
       });
     }
     if (bm.maxDepth > 8) {
@@ -303,8 +303,8 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'bookmarks',
         severity: 'low',
         title: `文件夹嵌套过深（${bm.maxDepth} 层）`,
-        detail: '超过 8 层后，自动整理会认为那是你精心搭的结构，不再碰它。',
-        manualHint: '如果这是有意的，可以忽略这条。',
+        detail: '超过 8 层时，自动整理不再改动它。',
+        manualHint: '若是有意分层，可忽略。',
       });
     }
     if (bm.folders > 0 && bm.emptyFolders / bm.folders > 0.5) {
@@ -313,9 +313,9 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
         area: 'bookmarks',
         severity: 'low',
         title: `${bm.emptyFolders} 个空文件夹`,
-        detail: `占全部 ${bm.folders} 个文件夹的一半以上，浏览时噪音较大。`,
+        detail: `超过全部 ${bm.folders} 个文件夹的一半。`,
         count: bm.emptyFolders,
-        manualHint: '可以在树里右键删除。MarkAI 不会自动删空文件夹。',
+        manualHint: '可在树里右键删除，MarkAI 不会自动删除。',
       });
     }
   }
@@ -341,10 +341,10 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
       severity: 'medium',
       title: `本地存储已用 ${mb} MB`,
       detail: logCanHelp
-        ? '接近 10 MB 配额，超出后写入会失败（配置可能存不下来）。整理记录是主要占用，可以先清它。'
-        : `接近 10 MB 配额，超出后写入会失败（配置可能存不下来）。整理记录只占 ${(logShare * 100).toFixed(0)}%，主要占用在撤销记录与对话历史里。`,
+        ? '接近 10 MB 配额，超出后写入会失败。整理记录占用最多，可以先清理。'
+        : `接近 10 MB 配额，超出后写入会失败。整理记录占 ${(logShare * 100).toFixed(0)}%，其余主要是撤销记录和对话历史。`,
       ...(logCanHelp ? { fix: { action: 'log.trim-limit' as const, label: '清理最占空间的整理记录' } } : {}),
-      manualHint: '在设置页清空对话历史与整理记录；撤销记录会随整理轮次自然轮换。',
+      manualHint: '在设置页清空对话历史和整理记录；其余占用主要是撤销记录。',
     });
   }
 
@@ -356,9 +356,9 @@ export function diagnose(snapshot: HealthSnapshot): HealthReport {
       severity: 'medium',
       title: '最近一次 AI 调用失败',
       detail: /aborted due to timeout|timeout/i.test(snapshot.lastAiError)
-        ? 'AI 请求超时：服务端在时限内没有返回。可稍后重试，或换更快的模型/通道。'
+        ? '请求超时，服务端未在时限内返回。可重试或换更快的模型。'
         : snapshot.lastAiError.slice(0, 200),
-      manualHint: '在设置页点「测试连接」看具体报错；过期/额度不足是最常见原因。',
+      manualHint: '点「测试连接」查看具体报错，常见原因是 Key 过期或额度不足。',
     });
   }
 

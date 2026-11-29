@@ -112,7 +112,7 @@ export function SettingsSection({
 
 export interface SettingRowProps {
   label: string;
-  /** 说明文字：为什么有这个开关 / 改了会发生什么 */
+  /** 说明文字：这个开关实际做什么 / 改了会发生什么 */
   hint?: ReactNode;
   htmlFor?: string;
   /** 搜索别名（标题之外的词，如 `模型 上下文 窗口 context`） */

@@ -79,7 +79,7 @@ export function SearchSettingsSection() {
       id="search"
       icon={Search}
       title="搜索"
-      description="本地向量索引让「搜意思」也能找到书签；默认完全离线，只有显式开启时才使用远端向量。"
+      description="本地向量索引支持按意思搜索。默认完全离线，可手动开启远端向量。"
       keywords="搜索 search 语义 向量 索引 embedding 混合检索 远端"
     >
       <SettingRow
@@ -170,12 +170,11 @@ export function SearchSettingsSection() {
           label="容量降级"
           keywords="降级 容量 预算 配额 degraded"
           wide
-          hint="语义索引有 8 MiB 预算；超出时按「最近使用 → 最近收藏」保留向量，其余仍可被关键词搜到。"
+          hint="索引上限 8 MiB。超出后按最近使用、最近收藏保留向量，其余只参与关键词搜索。"
         >
           <p className="flex items-start gap-2 text-2xs text-muted-foreground" data-testid="search-degraded">
             <Database className="mt-0.5 h-3 w-3 shrink-0" />
-            {status.degradedCount} 条已降级为「仅关键词」——它们不会因语义检索而丢失，
-            只是不再参与向量排序。
+            {status.degradedCount} 条已降级为仅关键词，仍可搜到，只是不参与向量排序。
           </p>
         </SettingRow>
       )}
@@ -194,8 +193,8 @@ export function SearchSettingsSection() {
         }}
         hint={
           remoteEmbed
-            ? '书签标题、路径与 URL 会发往你在「AI 服务」里配置的 OpenAI 兼容 /embeddings 端点；切换实现会整库重建。'
-            : '关闭（默认）：索引与查询完全在本机完成，不发送任何书签内容。'
+            ? '书签标题、路径和 URL 会发往「AI 服务」里配置的 /embeddings 端点。切换实现会重建整库索引。'
+            : '关闭（默认）：索引和查询都在本机完成，不发送书签内容。'
         }
       />
     </SettingsSection>

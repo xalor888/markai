@@ -50,12 +50,12 @@ export function PetSettingsSection() {
       id="pet"
       icon={Cat}
       title="宠物"
-      description="书签精灵常驻在完整页与侧边栏的角落。它按真实状态换表情：在听、在想、在干活、被删东西吓到。"
+      description="宠物显示在完整页和侧边栏角落，会随状态换表情。"
       keywords="宠物 精灵 pet 动画 表情 眼睛 跟随 碎碎念 陪伴"
-      badge={<span className="text-2xs text-muted-foreground">0 字节资源</span>}
+      badge={<span className="text-2xs text-muted-foreground">内联 SVG</span>}
       footer={
         <span className="text-2xs text-muted-foreground">
-          造型是内联 SVG：任意尺寸都清晰，深色主题自动换配色，不加载任何图片。
+          造型为内联 SVG，不加载图片，深色主题自动换配色。
         </span>
       }
     >
@@ -65,8 +65,8 @@ export function PetSettingsSection() {
         wide
         hint={
           enabled
-            ? '每 2 秒换一次心情。真实页面里由你的操作决定（输入、流式回复、工具调用、待删确认）。'
-            : '宠物已隐藏——下面的开关打开即可让它回来。'
+            ? '每 2 秒切换一次。实际页面里由输入、回复、工具调用和待删确认触发。'
+            : '宠物已隐藏，打开下方开关即可显示。'
         }
       >
         <div className="flex items-center gap-4">
@@ -128,7 +128,7 @@ export function PetSettingsSection() {
         keywords="显示 宠物 开关 pet enable"
         checked={enabled}
         onCheckedChange={(v) => void update({ enabled: v })}
-        hint={enabled ? '常驻在中栏左下角；不挡任何控件' : '已隐藏（聊天气泡里的建议不受影响）'}
+        hint={enabled ? '显示在中栏左下角。' : '已隐藏，聊天建议不受影响。'}
       />
       <ToggleRow
         label="眼珠跟随指针"
@@ -136,7 +136,7 @@ export function PetSettingsSection() {
         checked={follow}
         disabled={!enabled}
         onCheckedChange={(v) => void update({ follow: v })}
-        hint={'关掉更省电，也不会有「被盯着」的压迫感'}
+        hint={'关闭后减少持续重绘。'}
         nested
       />
       <ToggleRow
@@ -145,7 +145,7 @@ export function PetSettingsSection() {
         checked={chatter}
         disabled={!enabled}
         onCheckedChange={(v) => void update({ chatter: v })}
-        hint="有值得说的事才说：两次之间至少 90 秒，同一件事 30 分钟内不重复"
+        hint="至少间隔 90 秒，同一件事 30 分钟内不重复。"
         nested
       />
     </SettingsSection>

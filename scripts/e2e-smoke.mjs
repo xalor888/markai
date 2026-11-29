@@ -4775,21 +4775,28 @@ async function run() {
       `检查了 ${overlap.checked} 个控件${overlap.hit?.length ? '，遮挡：' + overlap.hit.join('、') : ''}`,
     );
 
-    // 戳一下：出气泡，再戳一句要换（同一心情里轮转，不做随机）
-    const firstLine = await ev(`(async () => {
-      const btn = document.querySelector('[data-testid="pet"] button');
-      btn.click();
-      await new Promise((r) => setTimeout(r, 260));
-      const b = document.querySelector('[data-testid="pet-bubble"]');
-      return b ? b.textContent : null;
-    })()`);
-    const secondLine = await ev(`(async () => {
-      const btn = document.querySelector('[data-testid="pet"] button');
-      btn.click();
-      await new Promise((r) => setTimeout(r, 260));
-      const b = document.querySelector('[data-testid="pet-bubble"]');
-      return b ? b.textContent : null;
-    })()`);
+    /*
+     * 戳一下：出气泡，再戳一句要换（同一心情里轮转，不做随机）。
+     *
+     * 单击要等 240ms 的双击窗口关闭后才开口，旧用例只等 260ms——
+     * 余量 20ms，机器一忙就会在气泡挂载前取样（实测 firstLine=null，
+     * 而紧接着的第二次点击反而拿到了第一句）。这里改成轮询等气泡，
+     * 仍然断言"必须出现"和"两句不同"，不放宽任何行为要求。
+     */
+    const poke = async () =>
+      ev(`(async () => {
+        const btn = document.querySelector('[data-testid="pet"] button');
+        const before = document.querySelector('[data-testid="pet-bubble"]')?.textContent ?? null;
+        btn.click();
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 25));
+          const b = document.querySelector('[data-testid="pet-bubble"]');
+          if (b && b.textContent && b.textContent !== before) return b.textContent;
+        }
+        return null;
+      })()`);
+    const firstLine = await poke();
+    const secondLine = await poke();
     check(
       '戳一下它会说话（气泡走 aria-live，读屏也能听到）',
       Boolean(firstLine && firstLine.length > 0),

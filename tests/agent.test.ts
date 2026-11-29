@@ -34,11 +34,13 @@ import { predictFolder } from '../src/lib/bookmarks/predict';
 import { buildWeeklyReview, weekKeyOf, weekStartOf } from '../src/lib/bookmarks/weekly-review';
 import {
   addTags,
+  canReconcileTags,
   collectTagCounts,
   idsForTag,
   MAX_TAGS_PER_BOOKMARK,
   normalizeTag,
   normalizeTagList,
+  pruneTagMapDiff,
   pruneTagMap,
   deleteTag,
   renameTag,
@@ -9025,6 +9027,46 @@ async function okA(name: string, fn: () => Promise<void> | void) {
     const removed = deleteTag(map, 'Later');
     assert.deepEqual(removed.b1, ['Read']);
     assert.ok(!('b3' in deleteTag({ b3: ['Done'] }, 'Done')), '删除最后一个标签后不留空条目');
+  });
+
+  /*
+   * 孤儿标签对账的两个前提。
+   *
+   * 事故：`roots` 初值是 `[]`，`loadTree()` 异步——首帧 effect 就用空集合
+   * `pruneTagMap` 并 `saveTagMap({})`，重启扩展 / 打开新窗口可能把全部标签清空。
+   * 修复分两层：空树/加载中不对账（canReconcileTags），且只删「上次确认在树里、
+   * 这次消失」的 id（pruneTagMapDiff）。
+   */
+  ok('标签对账：树未加载完 / 空树时不得清理（否则会清空全部标签）', () => {
+    assert.equal(canReconcileTags({ loading: true, validIds: new Set(['b1']) }), false, '加载中不对账');
+    assert.equal(canReconcileTags({ loading: false, validIds: new Set() }), false, '空树不对账');
+    assert.equal(canReconcileTags({ loading: false, validIds: new Set(['b1']) }), true, '加载完成且有节点才对账');
+
+    // 反证：旧写法在空集合上会判定「全部是孤儿」
+    const map = { b1: ['Read'], b2: ['Done'] };
+    const old = pruneTagMap(map, new Set());
+    assert.equal(old.removed, 2, '旧逻辑在空树上会移除全部标签（正是事故）');
+    assert.deepEqual(old.next, {});
+  });
+
+  ok('标签对账：首次快照只建基线，不把「没见过」当「已删除」', () => {
+    const map = { b1: ['Read'], b2: ['Done'], b3: ['Later'] };
+    // 首次快照：只有 b1 在树里，但 confirmed 为空 → 一条都不删
+    const first = pruneTagMapDiff(map, new Set(['b1']), new Set());
+    assert.equal(first.removed, 0, '首次快照不得删除任何标签');
+    assert.deepEqual(first.next, map, '原样保留');
+  });
+
+  ok('标签对账：只删上次确认在树里、这次真的消失的 id', () => {
+    const map = { b1: ['Read'], b2: ['Done'], b3: ['Later'] };
+    // 上次确认 b1/b2 在树里；这次只剩 b1 → 只删 b2，b3 从没见过所以保留
+    const out = pruneTagMapDiff(map, new Set(['b1']), new Set(['b1', 'b2']));
+    assert.equal(out.removed, 1, '只删 b2');
+    assert.deepEqual(Object.keys(out.next).sort(), ['b1', 'b3'], 'b3 从未确认过，不得误删');
+
+    // 半截树（这次只看到 b1，但上次确认 b1/b2/b3）→ b2/b3 都被当作消失
+    const half = pruneTagMapDiff(map, new Set(['b1']), new Set(['b1', 'b2', 'b3']));
+    assert.equal(half.removed, 2);
   });
 
   ok('标签备份：导出可回读、导入跳过不存在的 id、颜色只保留仍在用的标签', () => {

@@ -87,6 +87,48 @@ export function pruneTagMap(map: TagMap, validIds: ReadonlySet<string>): { next:
   return { next, removed };
 }
 
+/**
+ * 这次树快照能不能用来清理孤儿标签？
+ *
+ * 两个「不能」都是真实事故：
+ *  · `roots` 的初值是 `[]`，而 `loadTree()` 是异步的——首帧就拿空集合去对账，
+ *    会把**全部**标签当孤儿写盘清空；
+ *  · 加载失败 / 刷新中拿到的是旧树或半截树，同理。
+ *
+ * 空树一律不对账：标签多留几条只是占几十字节，误删是用户再也找不回来的数据。
+ */
+export function canReconcileTags(input: {
+  loading: boolean;
+  validIds: ReadonlySet<string>;
+}): boolean {
+  return !input.loading && input.validIds.size > 0;
+}
+
+/**
+ * 差分对账：只删除「上次确认在树里、这次确认不在」的 id。
+ *
+ * 与 `pruneTagMap` 的区别是**不把"没见过"当成"已删除"**。
+ * 首次快照只建立基线（`confirmedIds` 为空），之后每次快照才做差集，
+ * 这样即使某次拿到的是不完整的树，也只会漏删、不会误删。
+ */
+export function pruneTagMapDiff(
+  map: TagMap,
+  validIds: ReadonlySet<string>,
+  confirmedIds: ReadonlySet<string>,
+): { next: TagMap; removed: number } {
+  const next: TagMap = {};
+  let removed = 0;
+  for (const [id, tags] of Object.entries(map)) {
+    const gone = confirmedIds.has(id) && !validIds.has(id);
+    if (gone) {
+      if (tags.length > 0) removed += 1;
+      continue;
+    }
+    next[id] = tags;
+  }
+  return { next, removed };
+}
+
 /** 读取；坏数据返回空对象 */
 export async function readTagMap(): Promise<TagMap> {
   try {

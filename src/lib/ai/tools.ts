@@ -2218,7 +2218,15 @@ const getFolderContentSchema = z.object({
   depth: z.number().int().min(1).max(3).optional(),
 });
 
-/** 查看文件夹完整结构（支持路径定位，Agent 规划整理时先摸清结构） */
+/**
+ * 查看文件夹完整结构（支持路径定位，Agent 规划整理时先摸清结构）。
+ *
+ * 为什么必须先估体积再返回：190 条书签 × 2 层展开 ≈ 12 万字符，
+ * 超过 agent 层 80k 的兜底截断后变成半截 JSON，模型会把它读成“工具坏了”，
+ * 转而逐个子文件夹 list_bookmarks——7 轮里有一半烧在这里。
+ * 结构预览不是全量导出：超过预算就退成**逐文件夹摘要**（保留 id/标题/递归数），
+ * 并明确说“要看书签明细请对某个子文件夹再查”。返回的始终是合法 JSON。
+ */
 async function getFolderContent(args: unknown): Promise<ToolOutput> {
   const { folderId, folderPath, limit = 100, depth = 1 } = getFolderContentSchema.parse(args);
   let pid = folderId;
@@ -2230,7 +2238,13 @@ async function getFolderContent(args: unknown): Promise<ToolOutput> {
   await assertFolder(pid);
   const useLimit = Math.min(limit, 2000);
 
-  const nodes = await chrome.bookmarks.get(pid).catch(() => []);
+  /*
+   * 必须用 getSubTree，不能用 get：`chrome.bookmarks.get()` 只保证返回节点本身，
+   * 不保证带 children（Chrome 文档：get 返回的节点可能没有 children 字段）。
+   * 真实库上表现为 AI 工具大类返回 {"total":0}，模型于是认定“没有子项”，
+   * 转而逐个 list_bookmarks 扫 10 个子类——白烧 8 轮，也不会想到 scope:"deep"。
+   */
+  const nodes = await chrome.bookmarks.getSubTree(pid).catch(() => []);
   const root = nodes[0];
   if (!root) throw new Error(`文件夹不存在（id: ${pid}）`);
 
@@ -2252,15 +2266,108 @@ async function getFolderContent(args: unknown): Promise<ToolOutput> {
     return out;
   };
 
-  return {
-    result: JSON.stringify({
+  const directFolders = (root.children ?? []).filter((c) => !c.url);
+  const directBookmarks = (root.children ?? []).filter((c) => c.url);
+  /*
+   * 「整个大类都在子文件夹里」时，一次就把可提交的 deep plan 递到模型手上。
+   *
+   * 真实任务里模型看到 10 个子文件夹、0 条直接书签后，会逐个 list_bookmarks
+   * 扫 10 遍（30 条错放项）再逐条 move_bookmarks——13 次读 + 10 次写，
+   * 而且绕过了暂存确认。它并不是不会整理，而是「deep 会重建哪 10 个分类、
+   * 每条书签归哪组」需要它自己拼，拼不动就退回最熟的单条移动。
+   *
+   * 这里按**现有子文件夹名**分组给出 plan：组织语义与用户当前结构一致，
+   * 应用时同名分类会被合并（见 applyBatch），不会堆出「大模型 (2)」。
+   * 只在大类确实“书签都在子层”且规模可控时给；否则仍只返回结构摘要。
+   */
+  const planLimit = 500;
+  const planFolders = 40;
+  let organizePlan:
+    | { scope: 'deep'; folderId: string; plan: { folder: string; bookmarkIds: string[] }[]; note: string }
+    | undefined;
+  if (directFolders.length > 0 && directBookmarks.length === 0 && directFolders.length <= planFolders) {
+    const groups: { folder: string; bookmarkIds: string[] }[] = [];
+    let totalBookmarks = 0;
+    let tooBig = false;
+    for (const folder of directFolders) {
+      const ids: string[] = [];
+      const walk = (n: chrome.bookmarks.BookmarkTreeNode) => {
+        if (n.url) {
+          if (ids.length < planLimit) ids.push(n.id);
+          totalBookmarks += 1;
+          return;
+        }
+        for (const c of n.children ?? []) walk(c);
+      };
+      walk(folder);
+      if (ids.length > 0) groups.push({ folder: folder.title || '(未命名)', bookmarkIds: ids });
+    }
+    if (totalBookmarks > planLimit || groups.some((g) => g.bookmarkIds.length >= planLimit)) tooBig = true;
+    if (!tooBig && groups.length > 0) {
+      organizePlan = {
+        scope: 'deep',
+        folderId: pid,
+        plan: groups,
+        note:
+          `这是按现有子分类归组的骨架，不是最终答案。用户要整理这一整类时，` +
+          `先用它拿到每条书签的 id；如果某条书签的标题/URL 明显属于另一个子类（错放），` +
+          `把它从原组挪到正确的组名，再调用 ` +
+          `organize_folder(folderId="${pid}", scope="deep", plan=...) 进暂存区，` +
+          `用户在「整理记录」确认后才落位；应用时同名分类会合并，不会重复建文件夹。` +
+          `已经整齐的子类不要为了“有事可做”而重复搬动；只被要求“看看结构”时不要提交。`,
+      };
+    }
+  }
+
+  const out = {
+    id: pid,
+    title: root.title,
+    path: await resolvePath(pid),
+    total: (root.children ?? []).length,
+    tree: serialize(root, 0),
+    ...(organizePlan ? { organizePlan } : {}),
+  };
+  const MAX_CONTENT_CHARS = 55_000;
+  const encodedOut = JSON.stringify(out);
+  // 调试：真实大库/测试里能确认走的是摘要还是全量
+  if (encodedOut.length <= MAX_CONTENT_CHARS) return { result: encodedOut };
+
+  /*
+   * 超预算：保留顶层结构，把过大的子树压成摘要。
+   * 不是按字符硬切——那样模型会拿到半个对象；这里是按**完整子项**退化。
+   */
+  const summarize = (n: chrome.bookmarks.BookmarkTreeNode): Record<string, unknown> => ({
+    id: n.id,
+    title: n.title,
+    folder: !n.url,
+    ...(n.url ? { url: n.url } : {}),
+    count: (n.children ?? []).length,
+    // 文件夹的 bookmarks 是**递归**书签数（子层已折叠，模型靠它判断要不要深入）
+    bookmarks: countBookmarks(n),
+  });
+  const compact = {
+    ...out,
+    tree: {
       id: pid,
       title: root.title,
-      path: await resolvePath(pid),
-      total: (root.children ?? []).length,
-      tree: serialize(root, 0),
-    }),
+      folder: true,
+      count: (root.children ?? []).length,
+      children: (root.children ?? []).slice(0, useLimit).map((c) =>
+        c.url ? summarize(c) : { ...summarize(c), children: undefined, collapsed: true },
+      ),
+      collapsedReason: '结构过大：子层已压成摘要。要看某个子文件夹的明细，用 folderId 对它单独查询。',
+    },
+    note: `结果过长：只展开顶层，子文件夹已压成摘要（递归书签数）。对具体子文件夹再调用 get_folder_content 或用 list_bookmarks 取明细。`,
   };
+  return { result: JSON.stringify(compact) };
+}
+
+/** 递归书签数（结构摘要用；不含文件夹自身） */
+function countBookmarks(n: chrome.bookmarks.BookmarkTreeNode): number {
+  if (n.url) return 1;
+  let total = 0;
+  for (const c of n.children ?? []) total += countBookmarks(c);
+  return total;
 }
 
 const exportSchema = z.object({

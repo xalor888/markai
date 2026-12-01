@@ -1304,6 +1304,118 @@ async function okA(name: string, fn: () => Promise<void> | void) {
       assert.ok(threw);
     });
 
+    /*
+     * 真实 Chrome 回归：`chrome.bookmarks.get()` 不保证返回 children。
+     *
+     * 在 1100 条的真实任务里，get_folder_content(folderId=AI 工具) 返回了
+     * {"total":0,"tree":{"id":"5"}} —— 模型据此认定“大类下没有子项”，
+     * 于是逐个 list_bookmarks 扫 10 个子类，始终想不到 scope:"deep"。
+     * 这里把 get 换成“只回节点、不带 children”的真实形态，断言结构预览仍然完整。
+     */
+    await okA('get_folder_content 不依赖 bookmarks.get 的 children（真实 Chrome 会省略）', async () => {
+      const realGet = mockBookmarks.get;
+      (mockBookmarks as { get: typeof mockBookmarks.get }).get = async (ids: string | string[]) => {
+        const list = await realGet(ids);
+        const strip = (n: chrome.bookmarks.BookmarkTreeNode): chrome.bookmarks.BookmarkTreeNode => {
+          const copy = { ...n };
+          delete copy.children;
+          return copy;
+        };
+        return list.map(strip);
+      };
+      try {
+        const r = await executeTool('get_folder_content', JSON.stringify({ folderId: '5', depth: 2 }));
+        const j = JSON.parse(r.result) as {
+          title: string;
+          total: number;
+          tree: { children?: { title: string }[] };
+        };
+        assert.equal(j.title, '技术');
+        assert.equal(j.total, 1);
+        assert.equal(j.tree.children?.length, 1);
+        assert.equal(j.tree.children?.[0]?.title, 'MDN');
+      } finally {
+        (mockBookmarks as { get: typeof mockBookmarks.get }).get = realGet;
+      }
+    });
+
+    /*
+     * 大类“书签全在子文件夹里”时，结构预览必须直接给一份可提交的 deep plan。
+     *
+     * 没有它，真实任务里模型会逐个 list_bookmarks 扫 10 个子类，再逐条
+     * move_bookmarks（绕过暂存确认）。plan 用**现有子文件夹名**分组，
+     * 保证应用时同名分类可以合并。
+     */
+    await okA('get_folder_content 对「全子文件夹」的大类直接给出 deep plan', async () => {
+      const big = (await mockBookmarks.create({ parentId: '1', title: 'T8-DEEP' })).id;
+      const a = await mockBookmarks.create({ parentId: big, title: '大模型' });
+      const b = await mockBookmarks.create({ parentId: big, title: '图像生成' });
+      const a1 = await mockBookmarks.create({ parentId: a.id, title: '大模型资料', url: 'https://deep.test/a1' });
+      const b1 = await mockBookmarks.create({ parentId: b.id, title: '图像资料', url: 'https://deep.test/b1' });
+      const r = await executeTool('get_folder_content', JSON.stringify({ folderId: big, depth: 1 }));
+      const j = JSON.parse(r.result) as {
+        organizePlan?: { scope: string; folderId: string; plan: { folder: string; bookmarkIds: string[] }[]; note: string };
+      };
+      assert.ok(j.organizePlan, '全子文件夹的大类必须附带 organizePlan');
+      assert.equal(j.organizePlan!.scope, 'deep');
+      assert.equal(j.organizePlan!.folderId, big);
+      assert.deepEqual(
+        j.organizePlan!.plan.map((g) => g.folder),
+        ['大模型', '图像生成'],
+        'plan 的组名必须沿用现有子文件夹名（应用时可合并）',
+      );
+      assert.deepEqual(j.organizePlan!.plan[0]!.bookmarkIds, [a1.id]);
+      assert.deepEqual(j.organizePlan!.plan[1]!.bookmarkIds, [b1.id]);
+      assert.ok(j.organizePlan!.note.includes('organize_folder'), 'note 必须给出可执行下一步');
+      // 直接子书签存在时不该硬塞 plan：那不是“整类都在子层”的结构
+      await mockBookmarks.create({ parentId: big, title: '直接书签', url: 'https://deep.test/direct' });
+      const r2 = await executeTool('get_folder_content', JSON.stringify({ folderId: big, depth: 1 }));
+      assert.equal((JSON.parse(r2.result) as { organizePlan?: unknown }).organizePlan, undefined);
+      await chrome.bookmarks.removeTree(big).catch(() => {});
+    });
+
+    /*
+     * get_folder_content 在真实 1000+ 库上返回过 80k+ 字符，被 agent 层拦腰截断，
+     * 模型把半截 JSON 当成“工具坏了”，于是逐个 list_bookmarks 白烧 7 轮。
+     * 这里用 190 条 × 2 层复现体积，断言它**永远是合法 JSON**且给出可继续的摘要。
+     */
+    await okA('get_folder_content 大结构不截成非法 JSON，而是退成逐文件夹摘要', async () => {
+      const big = (await mockBookmarks.create({ parentId: '1', title: 'T8-BIG' })).id;
+      const subs: string[] = [];
+      for (let s = 0; s < 40; s++) {
+        // 长标题与较深路径：真实库的标题（如“大模型 资料 12”）比 sub-0 长得多
+        const sub = await mockBookmarks.create({ parentId: big, title: `子分类子分类子分类子分类子分类-${s}` });
+        subs.push(sub.id);
+        for (let k = 0; k < 25; k++) {
+          await mockBookmarks.create({
+            parentId: sub.id,
+            title: `一条很长的真实标题：大模型与智能体资料合集 第 ${k} 篇（附完整说明与来源）`,
+            url: `https://big.example.com/category/${s}/article/${k}/index.html`,
+          });
+        }
+      }
+      const r = await executeTool('get_folder_content', JSON.stringify({ folderId: big, depth: 2, limit: 2000 }));
+      console.log('   [DBG] get_folder_content 大结构字节数', r.result.length);
+      assert.ok(r.result.length <= 80_000, `结果必须留在 80k 以内，实际 ${r.result.length}`);
+      const j = JSON.parse(r.result) as {
+        total: number;
+        note?: string;
+        tree: { children: { title: string; bookmarks?: number; collapsed?: boolean }[]; collapsedReason?: string };
+      };
+      assert.ok(j.note, '超预算时必须说明发生了什么');
+      assert.ok(j.note!.includes('get_folder_content'), '必须给出可执行的下一步');
+      /*
+       * 走摘要路径时，顶层树里**不能**再挂一份完整的 children：
+       * 否则体积没降下来（还是被 agent 层截断），而且“已折叠”与完整数据自相矛盾。
+       */
+      assert.ok(!('organizePlan' in (JSON.parse(r.result) as Record<string, unknown>)), '超预算时不应再塞一整份计划');
+      assert.equal(j.tree.children.length, 40);
+      const first = j.tree.children[0]!;
+      assert.equal(first.collapsed, true, '子层应折叠为摘要');
+      assert.equal(first.bookmarks, 25, '摘要必须给递归书签数，模型才知道要不要深入');
+      await chrome.bookmarks.removeTree(big).catch(() => {});
+    });
+
     // export_bookmarks：Markdown 全量清单
     const ex = await executeTool('export_bookmarks', JSON.stringify({ scope: 'all', format: 'markdown' }));
     const ej = JSON.parse(ex.result) as { content: string; returned: number; total: number };
@@ -17233,6 +17345,49 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
     assert.ok(out.endsWith('…'), '截断要有省略号（否则看起来像结果就这么短）');
   });
 
+  /*
+   * 结构预览与 deep plan 必须留下**可读摘要**，而不是一段被切掉的 JSON。
+   *
+   * 180 字符截断对 get_folder_content 只够留下前几个子文件夹名；
+   * 用户接着问“刚才那个大类里有什么、你打算怎么分”，模型只能重查一次，
+   * 每轮又付一遍固定开销。摘要至少要说清：哪个文件夹、几个子项、计划规模。
+   */
+  ok('历史里的结构预览会转写为可读摘要（文件夹 + 子项数 + deep plan 规模）', () => {
+    const m: ChatMessage = {
+      id: 'm-structure',
+      role: 'assistant',
+      createdAt: 0,
+      blocks: [
+        {
+          kind: 'tool',
+          record: {
+            id: 't-structure',
+            name: 'get_folder_content',
+            args: '{}',
+            status: 'done',
+            result: JSON.stringify({
+              path: '书签栏 > AI 工具',
+              title: 'AI 工具',
+              total: 10,
+              tree: { children: new Array(10).fill({ title: '子类' }) },
+              organizePlan: {
+                scope: 'deep',
+                plan: [
+                  { folder: '大模型', bookmarkIds: ['1', '2'] },
+                  { folder: '图像生成', bookmarkIds: ['3'] },
+                ],
+              },
+            }),
+          },
+        },
+      ],
+    };
+    const out = extractHistoryText(m);
+    assert.match(out, /书签栏 > AI 工具：10 个直接子项/, '必须保留目标与子项数');
+    assert.match(out, /deep plan 2 组 \/ 3 条/, '必须保留计划规模，模型才知道计划已经生成');
+    assert.ok(out.length < 120, `摘要应明显短于原始 JSON，实际 ${out.length}`);
+  });
+
   ok('思考内容绝不进历史正文（它是过程，不是对话内容）', () => {
     const m: ChatMessage = {
       id: 'm5',
@@ -18531,6 +18686,36 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
       const tree2 = await chrome.bookmarks.getTree();
       const bar2 = tree2[0]!.children!.find((c) => c.id === '1')!;
       assert.ok(!bar2.children!.some((c) => c.title === STAGING_TITLE), '空暂存根必须清掉');
+    });
+
+    /*
+     * 深整理的应用必须**合并**同名分类，而不是在旁边再挂一个同名文件夹。
+     *
+     * 真实场景：AI 工具下本来就有「大模型」「图像生成」等 10 个子类；
+     * deep plan 沿用这些名字，应用后若直接 move，用户会看到「大模型」×2。
+     */
+    await okA('应用深整理批次：目标已有同名分类时合并，而不是产生重复文件夹', async () => {
+      const mergeTarget = await chrome.bookmarks.create({ parentId: target.id, title: 'T-合并目标' });
+      const existing = await chrome.bookmarks.create({ parentId: mergeTarget.id, title: '大模型' });
+      const keep = await chrome.bookmarks.create({ parentId: existing.id, title: '原有书签', url: 'https://merge.test/keep' });
+      const batch = await stageBatch(mergeTarget.id);
+      const staged = await chrome.bookmarks.create({ parentId: batch.batchId, title: '大模型' });
+      const moved = await chrome.bookmarks.create({ parentId: staged.id, title: '深整理书签', url: 'https://merge.test/new' });
+      const res = await applyBatch(batch.batchId, mergeTarget.id);
+      assert.equal(res.bookmarks, 1);
+      const kids = await chrome.bookmarks.getChildren(mergeTarget.id);
+      const named = kids.filter((n) => !n.url && n.title === '大模型');
+      assert.equal(named.length, 1, `同名分类必须只有一个，实际 ${named.length}`);
+      const inside = await chrome.bookmarks.getChildren(named[0]!.id);
+      assert.deepEqual(
+        inside.map((n) => n.url).sort(),
+        ['https://merge.test/keep', 'https://merge.test/new'],
+        '原有书签与深整理书签必须都在同一个分类里',
+      );
+      assert.equal((await chrome.bookmarks.get(batch.batchId).catch(() => [])).length, 0, '批次壳应清掉');
+      assert.ok(keep);
+      assert.ok(moved);
+      await chrome.bookmarks.removeTree(mergeTarget.id).catch(() => {});
     });
 
     await okA('放弃：书签回原位、分类丢弃、暂存区清空', async () => {

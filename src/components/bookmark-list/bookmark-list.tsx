@@ -1818,7 +1818,12 @@ const BookmarkRow = memo(function BookmarkRow({
           selected
             ? 'opacity-100'
             : compact
-              ? 'opacity-30 group-hover:opacity-100 group-focus-within:opacity-100'
+              ? /*
+                 * compact（侧栏 430/360/300/260）里没有空白列提示"可以多选"：
+                 * opacity-30 在深色背景下几乎看不见，多选入口等于只有 hover 才知道。
+                 * 常态就用 70%，hover/焦点/选中再全亮——既明显，也不会抢标题的注意力。
+                 */
+                'opacity-70 group-hover:opacity-100 group-focus-within:opacity-100'
               : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
         )}
       >

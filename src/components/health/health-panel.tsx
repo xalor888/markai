@@ -167,12 +167,21 @@ export function HealthPanel() {
                   size="sm"
                   className="h-6 shrink-0 gap-1 px-1.5 text-2xs"
                   onClick={() => {
-                    const el = document.getElementById('api-key');
-                    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                    el?.focus();
+                    /*
+                     * 不能只 getElementById 后再 focus：
+                     *
+                     * 1. `#api-key` 在「AI 服务」分区里。健康检查面板在它上面，
+                     *    用户没滚到那里时元素虽然渲染了但可能离视口很远；
+                     * 2. 缺的是 Base URL / 模型时根本没有 API Key 输入框；
+                     * 3. 原生 select / scrollIntoView 之后焦点会被页面滚动吃掉。
+                     *
+                     * 通过事件统一交给设置页：先跳到「AI 服务」分区，等它稳定后再
+                     * 聚焦第一个缺失字段。设置页有且只有这一处知道分区锚点。
+                     */
+                    document.dispatchEvent(new CustomEvent('markai:focus-config-field'));
                   }}
                 >
-                  去填写
+                  去配置
                 </Button>
               )}
               {issue.fix && (

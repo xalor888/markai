@@ -4944,6 +4944,130 @@ async function run() {
       repaired.clicked === true && repaired.after === repaired.before,
       JSON.stringify(repaired),
     );
+
+    /*
+     * 健康检查的「去配置」必须真的把人带到能填的地方，而不是一个点了没反应的按钮。
+     *
+     * 缺陷：旧实现 getElementById('api-key') 后 focus——但 #api-key 只在
+     * provider 需要 Key 时渲染，且用户在健康检查分区时它远在视口外。
+     * 现在走 markai:focus-config-field：先跳到「AI 服务」，再聚焦第一个空字段。
+     */
+    await ev(`(async () => {
+      const d = await chrome.storage.local.get('markai.config');
+      const cfg = d['markai.config'] || {};
+      await chrome.storage.local.set({ 'markai.config': { ...cfg, providerId: 'deepseek', baseUrl: '', model: '', apiKey: '' } });
+      return true;
+    })()`);
+    await cdp.send('Page.reload', {}, sessionId);
+    await sleep(1200);
+    await waitFor(async () => (await ev(`/健康分/.test(document.body.innerText)`).catch(() => false)) === true, 8000);
+    await waitFor(async () => (await ev(`!!document.querySelector('button') && [...document.querySelectorAll('button')].some(b => (b.textContent||'').trim() === '去配置')`).catch(() => false)) === true, 5000);
+    const goto = await ev(`(async () => {
+      const btn = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '去配置');
+      if (!btn) return { ok: false, reason: 'no-button' };
+      btn.click();
+      for (let i = 0; i < 60; i++) {
+        const el = document.getElementById('base-url');
+        if (el && document.activeElement === el) {
+          const r = el.getBoundingClientRect();
+          return {
+            ok: true,
+            id: el.id,
+            inViewport: r.top >= 0 && r.bottom <= window.innerHeight,
+            section: (document.getElementById('ai')?.getBoundingClientRect().top ?? -1),
+          };
+        }
+        await new Promise((res) => setTimeout(res, 100));
+      }
+      return {
+        ok: false,
+        reason: 'focus did not land',
+        active: document.activeElement?.id || document.activeElement?.tagName,
+      };
+    })()`);
+    check(
+      '健康检查「去配置」跳到 AI 服务并聚焦第一个空字段（且在视口内）',
+      goto.ok === true && goto.id === 'base-url' && goto.inViewport === true,
+      JSON.stringify(goto),
+    );
+
+    /*
+     * 880px 高的视口里，整理记录的底部操作区不能被长内容推出视口。
+     * 旧实现把 children 与 footer 放在同一个滚动容器里；现在 footer 固定在面板底部。
+     */
+    /*
+     * 必须回到 page.html：整理记录是书签列表/聊天那边的对话框，
+     * 设置页里根本没有这个 dialog（在设置页上测只会得到 no-dialog 的假失败）。
+     */
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 430, height: 880, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await cdp.send('Page.navigate', { url: `chrome-extension://${EXT_ID}/page.html` }, sessionId).catch(() => {});
+    await sleep(1000);
+    await waitFor(async () => (await ev(`!!document.querySelector('[data-testid="topbar"]')`).catch(() => false)) === true, 8000);
+    const footer = await ev(`(async () => {
+      // 种子一个带大量记录 + 待确认批次的整理记录，撑到需要滚动
+      const bar = (await chrome.bookmarks.getTree())[0].children.find((c) => c.id === '1');
+      const target = await chrome.bookmarks.create({ parentId: bar.id, title: 'E2E-880-footer' });
+      const root = await chrome.bookmarks.create({ parentId: bar.id, title: '自动整理' });
+      const batch = await chrome.bookmarks.create({ parentId: root.id, title: 'E2E-880-footer' });
+      for (let i = 0; i < 12; i++) {
+        const cat = await chrome.bookmarks.create({ parentId: batch.id, title: '分类 ' + i });
+        for (let k = 0; k < 6; k++) {
+          await chrome.bookmarks.create({ parentId: cat.id, title: 'E2E-880-' + i + '-' + k, url: 'https://e2e880.test/' + i + '/' + k });
+        }
+      }
+      await chrome.storage.local.set({ 'markai.organize.staged': {
+        batches: [{ batchId: batch.id, title: 'E2E-880-footer', targetParentId: target.id, targetTitle: 'E2E-880-footer', createdAt: Date.now() }],
+        rootId: root.id,
+      } });
+      await chrome.storage.local.set({ 'markai.organize.log': Array.from({ length: 40 }, (_, i) => ({
+        id: 'e2e880-' + i,
+        at: Date.now() - i * 60000,
+        title: 'E2E 记录 ' + i,
+        url: 'https://e2e880.test/' + i,
+        domain: 'e2e880.test',
+        target: '书签栏 > E2E-880-footer',
+        action: 'moved',
+        detail: '移动到「分类 ' + (i % 12) + '」',
+      })) });
+      return { target: target.id, batch: batch.id, root: root.id };
+    })()`);
+    // 打开整理记录（先通过页面上的真实入口，避免只测 DOM）
+    const opened = await ev(`(() => {
+      document.dispatchEvent(new CustomEvent('markai:open-organize-log'));
+      return true;
+    })()`);
+    await waitFor(async () => (await ev(`!!document.querySelector('[data-testid="organize-log"]')`).catch(() => false)) === true, 5000);
+    const foot = await ev(`(() => {
+      const d = document.querySelector('[data-testid="organize-log"]');
+      if (!d) return { ok: false, reason: 'no-dialog' };
+      const close = [...d.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '关闭');
+      if (!close) return { ok: false, reason: 'no-close' };
+      const r = close.getBoundingClientRect();
+      const box = d.getBoundingClientRect();
+      return {
+        ok: true,
+        vh: window.innerHeight,
+        closeTop: Math.round(r.top),
+        closeBottom: Math.round(r.bottom),
+        panelBottom: Math.round(box.bottom),
+        visible: r.top >= 0 && r.bottom <= window.innerHeight,
+      };
+    })()`);
+    check(
+      '整理记录底部操作区在 880px 高视口内始终可见（内容滚动、footer 固定）',
+      opened === true && foot.ok === true && foot.visible === true,
+      JSON.stringify(foot),
+    );
+    await ev(`(async () => {
+      const bar = (await chrome.bookmarks.getTree())[0].children.find((c) => c.id === '1');
+      for (const n of bar.children || []) {
+        if ((n.title || '') === 'E2E-880-footer') await chrome.bookmarks.removeTree(n.id).catch(() => {});
+        if ((n.title || '') === '自动整理') await chrome.bookmarks.removeTree(n.id).catch(() => {});
+      }
+      await chrome.storage.local.remove('markai.organize.staged');
+      await chrome.storage.local.remove('markai.organize.log');
+      return true;
+    })()`).catch(() => {});
   }
 
   /* ══════════ 11. 收尾：清理数据 ══════════ */

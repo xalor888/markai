@@ -157,7 +157,32 @@ function compactToolPayload(name: string, payload: string): string {
     }
     if (name === 'organize_folder') {
       return `建 ${String(parsed.createdFolders ?? 0)} 类 / 移 ${String(parsed.moved ?? 0)} 条` +
-        (parsed.staged ? '（待确认）' : '');
+        (parsed.staged ? '（待确认）' : '') +
+        (parsed.scope === 'deep' ? `；深整理扫 ${String(parsed.deepScanned ?? 0)} 条 / ${String(parsed.sourceFolderCount ?? 0)} 个来源` : '');
+    }
+    /*
+     * 结构预览：历史里最该留下的是「这是哪个文件夹、多少子项、有没有现成计划」。
+     * 直接截 180 字符只能留下前几个子文件夹名，模型追问“刚才那个大类里有什么”
+     * 时只能重查一次——多一轮固定开销。
+     */
+    if (name === 'get_folder_content') {
+      const tree = parsed.tree as { children?: unknown[] } | undefined;
+      const kids = Array.isArray(tree?.children) ? `${tree.children.length} 个直接子项` : '结构未展开';
+      const plan = parsed.organizePlan as { plan?: { folder: string; bookmarkIds: string[] }[] } | undefined;
+      const planLine = plan?.plan
+        ? `；deep plan ${plan.plan.length} 组 / ${plan.plan.reduce((n, g) => n + g.bookmarkIds.length, 0)} 条`
+        : '';
+      return `${String(parsed.path ?? parsed.title ?? '')}：${kids}${planLine}`;
+    }
+    if (name === 'list_all_folders') {
+      const roots = parsed.roots as { title?: string; bookmarks?: number }[] | undefined;
+      const rootLine = Array.isArray(roots)
+        ? roots.map((r) => `${r.title ?? '?'} ${r.bookmarks ?? 0}`).join(' / ')
+        : '';
+      return `${String(parsed.total ?? 0)} 个文件夹${rootLine ? `；根：${rootLine}` : ''}`;
+    }
+    if (name === 'stats') {
+      return `书签 ${String(parsed['书签总数'] ?? '?')} / 文件夹 ${String(parsed['文件夹总数'] ?? '?')} / 空 ${String(parsed['空文件夹数'] ?? '?')}`;
     }
   } catch {
     // 非 JSON 结果（进度文本 / 错误说明）按原文截断

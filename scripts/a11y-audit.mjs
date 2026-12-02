@@ -22,7 +22,12 @@ import { rmSync } from 'node:fs';
 const CHROME =
   process.env.CHROME_BIN ||
   '/Users/xalor/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const OUT = '/Users/xalor/Documents/markai/.output/chrome-mv3';
+/*
+ * 默认用**本仓库**的构建产物，而不是某个人的主工作区。
+ * 旧值写死 /Users/xalor/Documents/markai：在 Orca worktree 里跑会静默审计
+ * 另一份代码的构建，结论对当前分支不成立。需要测别的产物时用 MARKAI_OUT 覆盖。
+ */
+const OUT = process.env.MARKAI_OUT || new URL('../.output/chrome-mv3', import.meta.url).pathname;
 const EXT = 'ojlfhclcoecgjbgklbjcbcfbjjjlhjhd';
 const PORT = 9352;
 const PROFILE = `/tmp/markai-a11y-${process.pid}`;

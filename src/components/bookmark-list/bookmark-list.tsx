@@ -56,6 +56,16 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 ];
 
 /**
+ * 列表一次最多渲染多少行。
+ *
+ * 中栏列表不是虚拟列表：`items.map` 有多少挂多少。单文件夹挂 3000 条时，
+ * 真实浏览器（PerformanceObserver longtask）实测首屏出现 133ms / 243ms 长任务，
+ * 超过「1000+ 书签首屏无 >200ms 长任务」的预算。前 800 行足够覆盖首屏与绝大多数
+ * 文件夹的日常浏览，剩余行用「显示更多」按需加载；搜索本身另有 100 条上限。
+ */
+const LIST_RENDER_LIMIT = 800;
+
+/**
  * 书签列表（中栏）：当前文件夹内容 / 搜索结果。
  * 原生交互：完整右键菜单、排序、键盘导航（↑↓ Enter Delete Ctrl+A）、多选交给 Agent。
  * compact：侧边栏窄布局下隐藏排序控件，避免工具栏溢出。
@@ -180,6 +190,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
   }, []);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [anchorIndex, setAnchorIndex] = useState<number | null>(null);
+  /** 列表渲染上限：大文件夹/标签视图只挂前 N 行，其余走「显示更多」 */
+  const [listRenderLimit, setListRenderLimit] = useState(LIST_RENDER_LIMIT);
   /** 多选操作条的「更多」弹出菜单 */
   const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
   /** 标签：id -> tags；activeTag 为 null 表示不筛选 */
@@ -366,6 +378,24 @@ export function BookmarkList({ className, compact = false }: { className?: strin
     });
     return list;
   }, [rawItems, sortBy, browsing]);
+  /*
+   * 渲染帽不是数据帽：`items` 仍是完整集合，键盘全选/复制/拖动语义不变，
+   * 只有 DOM 行数被封顶。切换文件夹/搜索词/标签时回到默认帽，避免停留在上次的高帽。
+   */
+  const shownItems = useMemo(
+    () => (items && items.length > listRenderLimit ? items.slice(0, listRenderLimit) : items),
+    [items, listRenderLimit],
+  );
+  const hiddenItemCount = (items?.length ?? 0) - (shownItems?.length ?? 0);
+  useEffect(() => {
+    setListRenderLimit(LIST_RENDER_LIMIT);
+  }, [selectedFolderId, query, effectiveTag]);
+  // 键盘导航（End/PageDown）走到帽外时自动补一档，高亮行必须有真实 DOM 可滚动到
+  useEffect(() => {
+    if (activeIndex >= listRenderLimit) {
+      setListRenderLimit((v) => Math.max(v + LIST_RENDER_LIMIT, activeIndex + 1));
+    }
+  }, [activeIndex, listRenderLimit]);
 
   /** 搜索结果分组：索引必须与应用排序后的 `items` 对齐，否则组头会插在错误的行前 */
   const folderResultCount = useMemo(
@@ -983,7 +1013,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
   return (
     <div className={cn('animate-fade-in relative flex h-full min-h-0 min-w-0 flex-col bg-background', className)}>
       {/* 工具栏：左边"你在看什么"，右边"怎么排、怎么整理" */}
-      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-4">
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background px-3 min-[320px]:gap-3 min-[320px]:px-4">
         <div className="min-w-0 flex-1">
           {overview ? (
             <div className="flex min-w-0 items-center gap-1.5">
@@ -1020,7 +1050,13 @@ export function BookmarkList({ className, compact = false }: { className?: strin
                 <span className="truncate text-sm font-semibold text-foreground">全部书签</span>
               ) : null}
               {children && (
-                <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground">
+                <span
+                  className={cn(
+                    'shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground',
+                    // 260px 侧栏里标题首先要有地方显示；项数在 ≥320px 再出现
+                    compact ? 'hidden min-[320px]:inline-flex' : '',
+                  )}
+                >
                   {children.length} 项
                 </span>
               )}
@@ -1063,7 +1099,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 min-[320px]:gap-1.5">
           {/* 搜索模式打开全部结果（去重，最多 25 个；侧边栏窄布局用图标） */}
           {!browsing && (searchResults?.length ?? 0) > 0 && (
             <Button
@@ -1082,7 +1118,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
            * 视图切换：概览 / 列表 / 时间线 三个状态一眼可见。
            * 「概览」是库级视图（问候 + 指标 + 建议），不写书签；点进具体文件夹会自动回到列表。
            */}
-          <div className="flex items-center rounded-lg bg-muted p-0.5" role="group" aria-label="视图">
+          <div className="flex shrink-0 items-center rounded-lg bg-muted p-0.5" role="group" aria-label="视图">
             <button
               type="button"
               data-testid="overview-toggle"
@@ -1091,7 +1127,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               onClick={() => setOverview(true)}
               title="书签概览：库的状态与管家建议"
               className={cn(
-                'flex h-7 items-center gap-1 rounded-md px-2 text-2xs transition-colors',
+                'flex h-7 items-center gap-1 rounded-md text-2xs transition-colors',
+                compact ? 'px-1 min-[320px]:px-1.5' : 'px-2',
                 overview ? 'bg-card font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -1108,7 +1145,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               }}
               title="文件夹列表"
               className={cn(
-                'flex h-7 items-center gap-1 rounded-md px-2 text-2xs transition-colors',
+                'flex h-7 items-center gap-1 rounded-md text-2xs transition-colors',
+                compact ? 'px-1 min-[320px]:px-1.5' : 'px-2',
                 !overview && sortBy !== 'time'
                   ? 'bg-card font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -1128,7 +1166,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               }}
               title="时间线：按收藏时间看全部书签"
               className={cn(
-                'flex h-7 items-center gap-1 rounded-md px-2 text-2xs transition-colors',
+                'flex h-7 items-center gap-1 rounded-md text-2xs transition-colors',
+                compact ? 'px-1 min-[320px]:px-1.5' : 'px-2',
                 !overview && sortBy === 'time'
                   ? 'bg-card font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -1144,18 +1183,27 @@ export function BookmarkList({ className, compact = false }: { className?: strin
            * 加上左侧图标与右侧箭头 112px 刚好放得下「按添加时间」而不被截断）。
            */}
           {!overview && (
-            <div className={cn('relative shrink-0', compact ? 'w-28' : 'w-[124px]')} title="排序">
+            <div
+              className={cn('relative shrink-0', compact ? 'w-7 min-[320px]:w-28' : 'w-[124px]')}
+              title={`排序：${SORT_OPTIONS.find((o) => o.value === sortBy)?.label ?? '原始顺序'}`}
+            >
               <ArrowDownUp className="pointer-events-none absolute top-1/2 left-1.5 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
               <select
                 data-testid="sort"
                 value={sortBy}
+                aria-label={`排序：${SORT_OPTIONS.find((o) => o.value === sortBy)?.label ?? '原始顺序'}`}
                 disabled={!browsing}
                 onChange={(e) => {
                   setSortBy(e.target.value as SortKey);
                   setAnchorIndex(null);
                   setActiveIndex(-1); // 排序后行序变化，保留高亮会指向另一个书签（Enter/Delete 错对象）
                 }}
-                className="h-8 w-full appearance-none truncate rounded-lg border border-border bg-card pl-6 pr-6 text-2xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50"
+                className={cn(
+                  'h-8 w-full appearance-none truncate rounded-lg border border-border bg-card text-2xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50',
+                  compact
+                    ? 'pl-0 pr-0 text-transparent min-[320px]:pl-6 min-[320px]:pr-6 min-[320px]:text-foreground'
+                    : 'pl-6 pr-6 text-foreground',
+                )}
               >
                 {SORT_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -1164,7 +1212,10 @@ export function BookmarkList({ className, compact = false }: { className?: strin
                 ))}
               </select>
               <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-1.5 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+                className={cn(
+                  'pointer-events-none absolute top-1/2 right-1.5 h-3 w-3 -translate-y-1/2 text-muted-foreground',
+                  compact ? 'hidden min-[320px]:block' : '',
+                )}
                 aria-hidden="true"
               />
             </div>
@@ -1335,54 +1386,67 @@ export function BookmarkList({ className, compact = false }: { className?: strin
         ) : loading ? (
           <p className="px-2 py-4 text-center text-xs text-muted-foreground">加载中…</p>
         ) : items && items.length > 0 ? (
-          items.map((node, i) => (
-            <Fragment key={node.id}>
-              {/* 搜索结果分组头：文件夹与书签不再混成一条流水账 */}
-              {!browsing && i === 0 && folderResultCount > 0 && (
-                <div className="px-3 pt-3 pb-1 text-2xs font-medium text-muted-foreground">
-                  文件夹 <span className="tabular-nums text-muted-foreground/50">{folderResultCount}</span>
-                </div>
-              )}
-              {!browsing && i === firstBookmarkResult && firstBookmarkResult >= 0 && (
-                <div className="px-3 pt-3 pb-1 text-2xs font-medium text-muted-foreground">
-                  书签{' '}
-                  <span className="tabular-nums text-muted-foreground/50">
-                    {items.length - folderResultCount}
-                  </span>
-                </div>
-              )}
-              <BookmarkRow
-                node={node}
-                index={i}
-                compact={compact}
-                active={i === activeIndex}
-                selected={selectedSet.has(node.id)}
-                dropTarget={dropTarget}
-                query={query}
-                searching={!browsing}
-                semantic={semanticIdSet.has(node.id)}
-                folderCount={folderCounts[node.id]}
-                {...(tagMap[node.id]?.length
-                  ? {
-                      tagCount: tagMap[node.id]!.length,
-                      tagSummary: tagMap[node.id]!.join(' · '),
-                      tagColor: colorVarOf(colorForTag(tagColors, tagMap[node.id]![0]!)),
-                      tagFirst: tagMap[node.id]![0]!,
-                      onTagClick: handleTagFilter,
-                    }
-                  : {})}
-                onRename={handleRenameRow}
-                onToggle={handleToggleRow}
-                onToggleClick={handleToggleClickRow}
-                onActivate={handleActivateRow}
-                onOpen={handleOpenRow}
-                onContextMenu={handleContextMenuRow}
-                onDragOverRow={handleRowDragOver}
-                onDragLeaveRow={handleRowDragLeave}
-                onDropRow={handleRowDrop}
-              />
-            </Fragment>
-          ))
+          <>
+            {(shownItems ?? []).map((node, i) => (
+              <Fragment key={node.id}>
+                {/* 搜索结果分组头：文件夹与书签不再混成一条流水账 */}
+                {!browsing && i === 0 && folderResultCount > 0 && (
+                  <div className="px-3 pt-3 pb-1 text-2xs font-medium text-muted-foreground">
+                    文件夹{' '}
+                    <span className="tabular-nums text-muted-foreground/50">{folderResultCount}</span>
+                  </div>
+                )}
+                {!browsing && i === firstBookmarkResult && firstBookmarkResult >= 0 && (
+                  <div className="px-3 pt-3 pb-1 text-2xs font-medium text-muted-foreground">
+                    书签{' '}
+                    <span className="tabular-nums text-muted-foreground/50">
+                      {items.length - folderResultCount}
+                    </span>
+                  </div>
+                )}
+                <BookmarkRow
+                  node={node}
+                  index={i}
+                  compact={compact}
+                  active={i === activeIndex}
+                  selected={selectedSet.has(node.id)}
+                  dropTarget={dropTarget}
+                  query={query}
+                  searching={!browsing}
+                  semantic={semanticIdSet.has(node.id)}
+                  folderCount={folderCounts[node.id]}
+                  {...(tagMap[node.id]?.length
+                    ? {
+                        tagCount: tagMap[node.id]!.length,
+                        tagSummary: tagMap[node.id]!.join(' · '),
+                        tagColor: colorVarOf(colorForTag(tagColors, tagMap[node.id]![0]!)),
+                        tagFirst: tagMap[node.id]![0]!,
+                        onTagClick: handleTagFilter,
+                      }
+                    : {})}
+                  onRename={handleRenameRow}
+                  onToggle={handleToggleRow}
+                  onToggleClick={handleToggleClickRow}
+                  onActivate={handleActivateRow}
+                  onOpen={handleOpenRow}
+                  onContextMenu={handleContextMenuRow}
+                  onDragOverRow={handleRowDragOver}
+                  onDragLeaveRow={handleRowDragLeave}
+                  onDropRow={handleRowDrop}
+                />
+              </Fragment>
+            ))}
+            {hiddenItemCount > 0 && (
+              <button
+                type="button"
+                data-testid="list-show-more"
+                onClick={() => setListRenderLimit((v) => v + LIST_RENDER_LIMIT)}
+                className="mt-1 w-full rounded-sm border border-dashed border-border px-2 py-1.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                还有 {hiddenItemCount} 项未显示 · 点击继续加载
+              </button>
+            )}
+          </>
         ) : (
           <div
             data-testid="empty-state"
@@ -1818,7 +1882,12 @@ const BookmarkRow = memo(function BookmarkRow({
           selected
             ? 'opacity-100'
             : compact
-              ? 'opacity-30 group-hover:opacity-100 group-focus-within:opacity-100'
+              ? /*
+                 * compact（侧栏 430/360/300/260）里没有空白列提示"可以多选"：
+                 * opacity-30 在深色背景下几乎看不见，多选入口等于只有 hover 才知道。
+                 * 常态就用 70%，hover/焦点/选中再全亮——既明显，也不会抢标题的注意力。
+                 */
+                'opacity-70 group-hover:opacity-100 group-focus-within:opacity-100'
               : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
         )}
       >

@@ -434,6 +434,42 @@ async function main() {
     }
 
     /*
+     * 4.2) 侧边栏窄档位：260 / 300 / 360 / 430 各一张。
+     *
+     * 只看 430 会漏掉真实问题：260px 里排序框原本伸到内容区外，被 overflow
+     * 剪掉半个，而 scrollWidth 仍是 0（截图才看出来）。所以这一组既落图，
+     * 也断言工具栏每个可见控件都落在列表内容区内。
+     */
+    if (want('sidepanel-narrow')) {
+      for (const width of [430, 360, 300, 260]) {
+        const spN = await openPage(`chrome-extension://${EXT_ID}/sidepanel.html`, { width, height: 880 });
+        await spN.waitReady(`!!document.querySelector('header')`);
+        await sleep(700);
+        const fit = await spN.ev(`(() => {
+          const list = document.querySelector('[data-testid="list"]');
+          if (!list) return { err: 'no-list' };
+          const box = list.getBoundingClientRect();
+          const bad = [];
+          for (const sel of ['[data-testid="sort"]', '[aria-label="视图"]', '[data-testid="overview-toggle"]',
+            '[aria-label="列表视图"]', '[data-testid="timeline-toggle"]', '[data-testid="more-trigger"]']) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) continue;
+            if (r.right > box.right + 1 || r.left < box.left - 1) {
+              bad.push({ sel, left: Math.round(r.left), right: Math.round(r.right) });
+            }
+          }
+          return { vw: window.innerWidth, scrollOver: document.documentElement.scrollWidth - window.innerWidth, bad };
+        })()`);
+        if (fit.err || fit.bad.length || fit.scrollOver > 1) {
+          throw new Error(`侧边栏 ${width}px 工具栏越界：${JSON.stringify(fit)}`);
+        }
+        await spN.shot(`22-sidepanel-${width}`);
+      }
+    }
+
+    /*
      * 4.5) 侧边栏 · **展开**书签树。
      *
      * 原先这里拍的是"收起"，但紧凑模式下树**本来就是收起的**——

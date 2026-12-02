@@ -324,6 +324,39 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  /*
+   * 健康检查里的「去配置」：跳到「AI 服务」分区，并把焦点放到**第一个缺失字段**。
+   *
+   * 为什么不让 HealthPanel 自己 getElementById + focus：
+   *  · API Key 输入框只在 provider 需要 Key 时渲染；缺的是 Base URL / 模型时它不存在；
+   *  · 元素在视口外时，focus() 会把焦点放过去但页面滚动位置不稳；
+   *  · 分区高度在配置载入后才稳定，必须等落位完成再聚焦。
+   * 设置壳是唯一知道分区锚点与滚动容器的地方，所以统一在这里处理。
+   */
+  useEffect(() => {
+    const onFocusConfig = () => {
+      scrollToSection('ai', true);
+      let tries = 0;
+      const timer = window.setInterval(() => {
+        const base = document.getElementById('base-url') as HTMLInputElement | null;
+        const key = document.getElementById('api-key') as HTMLInputElement | null;
+        const model = document.getElementById('model') as HTMLInputElement | null;
+        const blank = (el: HTMLInputElement | null) => !el || !el.value.trim();
+        const target = blank(base) ? base : blank(key) ? key : blank(model) ? model : key ?? base;
+        if (target) {
+          window.clearInterval(timer);
+          target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          target.focus({ preventScroll: true });
+          if (typeof target.select === 'function') target.select();
+          return;
+        }
+        if (++tries > 40) window.clearInterval(timer);
+      }, 100);
+    };
+    document.addEventListener('markai:focus-config-field', onFocusConfig);
+    return () => document.removeEventListener('markai:focus-config-field', onFocusConfig);
+  }, []);
+
   /** 跳转：搜索中先清空查询，等分区重新出现后再滚 */
   const jumpTo = (id: string) => {
     if (query) {

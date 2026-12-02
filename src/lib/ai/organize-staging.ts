@@ -339,10 +339,31 @@ export async function applyBatch(
   // 而 toast 上那句"N 条书签已落位"是用户判断"这次到底动没动东西"的唯一依据。
   const stats = await batchStats(batchId);
   const children = await chrome.bookmarks.getChildren(batchId);
+  /*
+   * 深整理的分类名通常与目标文件夹里**已有**的子文件夹同名（大模型、图像生成…）。
+   * 直接 move 会得到「大模型」旁边再挂一个「大模型」，应用一次就多一层重复。
+   * 所以先按标题合并：目标里已有同名文件夹时，把批次分类里的书签搬进去，
+   * 再删掉空壳。普通整理（新建分类名）不受影响。
+   */
+  const destChildren = await chrome.bookmarks.getChildren(destParentId).catch(() => []);
+  const existingByTitle = new Map(
+    destChildren.filter((n) => !n.url).map((n) => [(n.title || '').trim(), n]),
+  );
   let moved = 0;
   for (const c of children) {
     try {
-      await jMove(c.id, { parentId: destParentId });
+      const sameTitle = !c.url ? existingByTitle.get((c.title || '').trim()) : undefined;
+      if (sameTitle) {
+        const inside = await chrome.bookmarks.getChildren(c.id).catch(() => []);
+        for (const item of inside) {
+          await jMove(item.id, { parentId: sameTitle.id });
+        }
+        const left = await chrome.bookmarks.getChildren(c.id).catch(() => []);
+        if (left.length === 0) await jRemove(c.id).catch(() => {});
+      } else {
+        await jMove(c.id, { parentId: destParentId });
+        if (!c.url) existingByTitle.set((c.title || '').trim(), c);
+      }
       moved += 1;
     } catch (e) {
       throw new Error(

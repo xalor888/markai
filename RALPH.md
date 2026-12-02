@@ -3,17 +3,20 @@
 > 用户原话：把整个项目修到完美无瑕，主要是性能和 UI 以及这个 Agent；这个 Agent 落后太多了，超级难用。
 > 本文件是 Ralph 每轮新 Agent 的唯一上下文入口。**先读本文件，再读代码和测试，不要凭记忆假设。**
 
-## 1. 当前基线（2026-11-29）
+## 1. 当前基线（2026-12-05）
 
-- 版本：`0.2.184`（GitHub Release：markai-0.2.184-chrome.zip）
+- 版本：`0.2.187`（GitHub Release：markai-0.2.187-chrome.zip）
 - 仓库：`/Users/xalor/Documents/markai`，分支 `main`，工作区只有未跟踪的 `promo/`，**不要提交 promo/**。
 - 技术栈：WXT + React 19 + TypeScript + Tailwind v4 + Zustand + Chrome MV3。
-- 上次验证（0.2.184）：`npx tsc --noEmit` 通过；`npm test` 1133 项全过（约 49s）；真实 Chrome e2e **214/214**；视觉审计 17/17；无障碍 5/5。
+- 上次验证（0.2.187）：`npm run compile` 通过；`npm test` 1138 项全过；真实 Chrome e2e **226/226**；视觉审计 21/21；无障碍 5/5；真实任务回归 2/2（1100 条书签）。
+- 0.2.187 修 260px 侧栏工具栏越界：排序框右边缘 x=270 > 内容区 x=260，多出的 10px 被 `overflow-hidden` 剪掉，而 `scrollWidth=0` 骗过了旧溢出断言。现在 <320px 排序收成 28px 图标（`aria-label` 带当前排序名），视图分段与内边距同步收窄，「N 项」计数隐藏；e2e 新增 360/300/260 三档控件包含性守卫（223 → 226），visual 新增四张窄侧栏截图（17 → 21，脚本内带几何断言）。
+- 0.2.186 修 0.2.185 漏掉的中栏列表首屏：3000 条单文件夹全量挂载实测 longtask `[133,243]ms`（超 200ms 预算），改为前 800 行渲染 +「显示更多」出口后首屏 `[87–110]ms`；补满 3000 行连续滚动最大帧间隔 29–38ms、全库搜索（3000 匹配 → 100 行）均无长任务。渲染帽只封 DOM，不封数据：Ctrl+A/复制/拖动/键盘语义不变。e2e 新增首屏/滚动/搜索/树长任务守卫（216 → 223）。
+- 0.2.185 做 Agent 真实任务闭环：`get_folder_content` 改 `getSubTree`（`bookmarks.get()` 不保证 children，旧实现会把大类读成 0 子项），并在「书签全在子文件夹、规模可控」时直接给出按现有子分类归组的 `scope:"deep"` plan；深整理应用时按同名分类合并；历史工具结果补齐可读摘要。真实 1100 条书签：不指定文件夹 5 轮/7 工具/109,479+5,030 tok；深度大类 3 轮/4 工具/31,753+2,076 tok；两条都完成暂存→应用/放弃还原闭环。UI 关闭四条 P2（compact 多选可见、健康检查去配置聚焦、弹窗 footer 固定、待确认卡置顶）。
 - 0.2.184 只做依赖安全修复：`zod` 4.4.3 → 4.6.7，修 GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404（解析无长度上限数组 schema 时逐失败元素累积 issue、OOM DoS）。本项目所有 `z.array(...)` 都带 `.max()`，无可打通路径，属纵深防御。其余 14 条审计项全在构建工具链（web-ext / vite 等），不进产物，另案处理。
 - 0.2.183 修两个 bug：① 标签清理在书签树未加载完（`roots=[]` 首帧）时对账，会把全部标签当孤儿写盘清空 → 改为「未加载完不对账 + 差分对账（只删上次确认在树里、这次消失的 id）」；② `executeTool` 的空闲超时会被迟到的进度回调重新装上（并发池 worker 在 `Promise.all` reject 后才 tick），进程/Service Worker 被 180s 空定时器吊住 → 抽 `createIdleGuard`，`dispose` 后 `bump` 无效；`confirmDeletions` 的 30s 兜底计时器也改为快速返回时清理。
 - **e2e 挂起根因已定位并修复**：Chrome 158 起书签改走加密存储，临时 profile 拿不到 macOS Keychain 授权时 `chrome.bookmarks.getTree()` 回调永不触发、Promise 永不 resolve、`lastError` 为空。6 个真机脚本统一加 `--use-mock-keychain`（每处都有中文注释说明原因）。这与版本无关，135/155/158/正式 Chrome 全部可复现。
 - 宠物可访问名称断言已改为结构断言（`名字：状态`），不再钉死「书签精灵」四个字——宠物已支持自定义名字。
-- 固定 Agent 开销已从 7,243 降到 4,877 token/轮；工具定义 3,502 token（36 个）。
+- 固定 Agent 开销已从 7,243 降到 4,850 token/轮（0.2.185 实测）；工具定义 3,302 token（36 个）。
 - 多根修复已完成：`list_all_folders` 返回 `roots` + 递归书签数；`list_bookmarks` 列根层返回 `roots`；系统提示明确「书签栏 ≠ 全库」「其他书签根级书签不是游离」。
 - 0.2.175 已合并四条并行工作线（glass-ui / ideas-agent / semantic-search / external-api），对应 worktree 在 `/Users/xalor/orca/workspaces/markai/`。
 - 0.2.176 只做两件事：非视觉模型的图片降级（400 → 去图 → 保留文字重发一次 + 明确提示）、书签行 hover 指示条复用 `.mk-hover-rail`。`ideas-agent` 的 1600px / 1.5MB 图片策略**未采纳**（会挤爆 6 MiB 聊天预算）。

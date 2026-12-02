@@ -122,8 +122,8 @@ export function Dialog({
         )}
         data-state={presence.state}
       >
-        <div className="max-h-[calc(100vh-32px)] overflow-y-auto p-4">
-          <div className="mb-3.5 flex items-start justify-between gap-3">
+        <div className="flex max-h-[calc(100vh-32px)] flex-col p-4">
+          <div className="mb-3.5 flex shrink-0 items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-foreground">{title}</h2>
               {description && (
@@ -140,8 +140,19 @@ export function Dialog({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          {children}
-          {footer && <div className="mt-5 flex items-center justify-end gap-2">{footer}</div>}
+          {/*
+           * 内容区独立滚动，操作区固定在底部。
+           *
+           * 旧实现把 children + footer 放在同一个滚动容器里：880px 高的视口里
+           * 整理记录较长的列表会把「关闭 / 应用 / 放弃」推到视口外，用户得先滚到底
+           * 才能操作。footer 不在滚动区里，任何视口高度下都能直接点到。
+           */}
+          <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+          {footer && (
+            <div className="mt-4 flex shrink-0 items-center justify-end gap-2 border-t border-border/60 pt-3">
+              {footer}
+            </div>
+          )}
         </div>
       </div>
     </div>,

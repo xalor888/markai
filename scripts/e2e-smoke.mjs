@@ -4243,6 +4243,34 @@ async function run() {
         return { vw, scrollOver: document.documentElement.scrollWidth - vw, count: bad.length, first: bad.slice(0, 3) };
       })()`);
       check(`侧边栏在 ${w}px 窄宽度下没有横向溢出`, narrow.scrollOver <= 1, JSON.stringify(narrow));
+      /*
+       * 溢出守卫还不够：`overflow-hidden` 的祖先会把超出的控件**剪掉**，
+       * scrollWidth 不增加，但用户看到的是半个排序框（真实截图里 260px 就是这样）。
+       * 这条直接量工具栏内每个可见控件是否落在侧栏内容区内。
+       */
+      const toolbarFit = await spEval(`(() => {
+        const list = document.querySelector('[data-testid="list"]');
+        if (!list) return { err: 'no-list' };
+        const box = list.getBoundingClientRect();
+        const sels = ['[data-testid="sort"]', '[aria-label="视图"]', '[data-testid="overview-toggle"]',
+          '[aria-label="列表视图"]', '[data-testid="timeline-toggle"]', '[data-testid="more-trigger"]'];
+        const bad = [];
+        for (const sel of sels) {
+          const el = document.querySelector(sel);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          if (r.right > box.right + 1 || r.left < box.left - 1) {
+            bad.push({ sel, left: Math.round(r.left), right: Math.round(r.right), w: Math.round(r.width) });
+          }
+        }
+        return { box: { left: Math.round(box.left), right: Math.round(box.right) }, bad };
+      })()`);
+      check(
+        `侧边栏 ${w}px 下工具栏控件都在内容区内（不被 overflow 剪掉）`,
+        toolbarFit.err === undefined && toolbarFit.bad.length === 0,
+        JSON.stringify(toolbarFit),
+      );
 
       /*
        * 更要紧的是**抽屉打开时**：流式期间 compact 模式会自动打开 Agent 面板
@@ -4515,9 +4543,17 @@ async function run() {
     })()`);
     check('前置：重载后树上确实有大库数据', dbgReload.hasBig === true, JSON.stringify(dbgReload));
 
-    // 点「全部展开」
+    // 点「全部展开」，同时观察主线程长任务（>50ms 的 entry 全记下来）
     const t0 = Date.now();
-    await ev(`(() => {
+    const expandClicked = await ev(`(() => {
+      window.__treeLong = [];
+      try {
+        const ro = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) window.__treeLong.push(Math.round(e.duration));
+        });
+        ro.observe({ type: 'longtask', buffered: false });
+        window.__treeRo = ro;
+      } catch (e) {}
       const btns = [...document.querySelectorAll('button')];
       const b = btns.find((x) => (x.getAttribute('title') || x.textContent || '').includes('全部展开'));
       if (b) b.click();
@@ -4537,9 +4573,23 @@ async function run() {
     );
     const rows = await ev(`document.querySelectorAll('[data-testid="tree-node"]').length`);
     const elapsed = Date.now() - tRows0;
-    console.log(`   [DBG] 全部展开：${rows} 行，耗时 ${elapsed}ms`);
+    await sleep(300);
+    const treeLong = await ev(`(() => {
+      const ro = window.__treeRo;
+      if (ro) ro.disconnect();
+      const long = window.__treeLong || [];
+      delete window.__treeRo;
+      delete window.__treeLong;
+      return long;
+    })()`);
+    console.log(`   [DBG] 全部展开：${rows} 行，耗时 ${elapsed}ms，长任务 ${JSON.stringify(treeLong)}`);
     check('大库全部展开：把真实行数记下来（优化的对比基线）', rows > 0, JSON.stringify({ rows, elapsed, NF, NB }));
     check('大库全部展开后界面仍能响应（不被 2 万行 DOM 拖死）', rows > 0 && elapsed < 8000, JSON.stringify({ rows, elapsed }));
+    check(
+      '大库树展开：没有 >200ms 长任务',
+      expandClicked === true && treeLong.every((d) => d <= 200),
+      JSON.stringify({ rows, long: treeLong }),
+    );
 
     // 渲染上限：必须既盖住 DOM 量，又**给出出口**（不能静默少显示一批）
     const capped = await ev(`(() => {
@@ -4574,10 +4624,12 @@ async function run() {
 
   /* ══════════ 9.5-big2 单文件夹挂几千条书签时的列表渲染 ══════════
    *
-   * 树那边已经加了 800 行上限（0.2.137），但**中栏列表**没有：
-   * `getChildren` 返回多少就渲染多少行（items.map 直接摊平）。
-   * 一个文件夹里直接挂几千条书签（整理后的库完全可能这样）会一次挂几千个 DOM 节点。
-   * 这里用真实浏览器量出来，作为加帽优化的前后对比基线。
+   * 树那边 0.2.137 就加了 800 行上限，但**中栏列表**一直到 0.2.185 都是
+   * `getChildren` 返回多少就渲染多少行（items.map 直接摊平）。一个文件夹里
+   * 直接挂几千条书签（整理后的库完全可能这样）会一次挂几千个 DOM 节点。
+   *
+   * 0.2.186 起列表同样只挂前 800 行 +「显示更多」出口。这里用真实浏览器
+   * 量首屏、连续滚动、全库搜索三条路径的 PerformanceObserver 长任务，防回退。
    */
   console.log('\n[9.5-big2] 单文件夹几千条书签的列表渲染');
   {
@@ -4616,6 +4668,14 @@ async function run() {
     await waitFor(async () => (await ev(`document.querySelectorAll('[data-testid="row"]').length > 0`).catch(() => false)) === true, 8000);
     await sleep(500);
     const picked = await ev(`(() => {
+      window.__listLong = [];
+      try {
+        const ro = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) window.__listLong.push(Math.round(e.duration));
+        });
+        ro.observe({ type: 'longtask', buffered: false });
+        window.__listRo = ro;
+      } catch (e) {}
       const rows = [...document.querySelectorAll('[data-testid="row"]')];
       const t = rows.find((r) => (r.getAttribute('title')||'').includes('biglist'));
       if (!t) return { ok: false, n: rows.length, sample: rows.slice(0,3).map(r=>r.getAttribute('title')) };
@@ -4638,6 +4698,62 @@ async function run() {
     const rowsAppeared = Date.now() - tRows0;
     const rows = await ev(`document.querySelectorAll('[data-testid="row"]').length`);
     const elapsed = rowsAppeared;
+    await sleep(300);
+    const firstPaintLong = await ev(`(() => {
+      const ro = window.__listRo;
+      if (ro) ro.disconnect();
+      const long = window.__listLong || [];
+      delete window.__listRo;
+      delete window.__listLong;
+      return long;
+    })()`);
+    console.log(`   [DBG] 3000 行首屏长任务：${JSON.stringify(firstPaintLong)}`);
+    check(
+      '3000 行列表首屏：没有 >200ms 长任务',
+      picked.ok === true && rows > 0 && firstPaintLong.every((d) => d <= 200),
+      JSON.stringify({ rows, long: firstPaintLong }),
+    );
+    const listCap = await ev(`(() => {
+      const btn = document.querySelector('[data-testid="list-show-more"]');
+      return {
+        hasBtn: !!btn,
+        text: (btn?.textContent || '').replace(/\\s+/g, ' ').trim(),
+        rows: document.querySelectorAll('[data-testid="row"]').length,
+      };
+    })()`);
+    check(
+      '3000 行文件夹首屏只挂 800 行，并说清还剩多少（不静默少显示）',
+      listCap.hasBtn === true && listCap.rows <= 800 && /还有 2200 项未显示/.test(listCap.text),
+      JSON.stringify(listCap),
+    );
+    const moreBefore = listCap.rows;
+    await ev(`(() => {
+      document.querySelector('[data-testid="list-show-more"]')?.click();
+      return true;
+    })()`);
+    const moreGrew = await waitFor(
+      async () => (await ev(`document.querySelectorAll('[data-testid="row"]').length`)) > moreBefore,
+      5000,
+    );
+    check('点「显示更多」能继续加载（出口不是死的）', moreGrew === true, JSON.stringify({ moreBefore }));
+    /*
+     * 连续补满，让滚动基准覆盖真实 3000 行 DOM；
+     * 首屏仍只挂 800 行，这里测的是"用户主动展开后的滚动"。
+     */
+    for (let i = 0; i < 5; i++) {
+      const n = await ev(`document.querySelectorAll('[data-testid="row"]').length`);
+      if (n >= N) break;
+      await ev(`(() => {
+        document.querySelector('[data-testid="list-show-more"]')?.click();
+        return true;
+      })()`);
+      await waitFor(
+        async () => (await ev(`document.querySelectorAll('[data-testid="row"]').length`)) > n,
+        5000,
+      );
+    }
+    const allRows = await ev(`document.querySelectorAll('[data-testid="row"]').length`);
+    check('连续「显示更多」能读到全部 3000 行', allRows >= N, JSON.stringify({ allRows, N }));
     // 纯渲染耗时：单独再挂一次同样的行数，量 DOM 挂载本身
     // 行数是 Node 侧的变量，必须**插值**传进浏览器表达式
     /*
@@ -4673,8 +4789,95 @@ async function run() {
       return { afterRaf: Math.round(afterRaf), long: marks };
     })()`).catch(() => null);
     console.log(`   [DBG] 取数据 ${JSON.stringify(dataOnly)}ms · 整段 ${elapsed}ms · 分段 ${JSON.stringify(phases)}`);
-    check('大文件夹列表：把真实行数记下来（优化的对比基线）', rows > 0, JSON.stringify({ rows, elapsed, N }));
-    check('大文件夹列表仍能响应（不被几千行 DOM 拖死）', rows > 0 && elapsed < 10000, JSON.stringify({ rows, elapsed }));
+    check(
+      '大文件夹列表：把真实行数记下来（优化的对比基线）',
+      allRows >= N,
+      JSON.stringify({ rows: allRows, elapsed, N }),
+    );
+
+    /*
+     * 滚动与搜索的 long task 证据。
+     *
+     * 3000 行不是只测「挂载一次多少钱」：真实使用是滚轮/触控板连续滚动，
+     * 以及输入关键词后整库搜索 + 结果列表重渲染。两条路径都用
+     * PerformanceObserver('longtask') 在页面主线程上量，>200ms 的长任务必须为 0。
+     */
+    const scrollPerf = await ev(`(async () => {
+      const list = document.querySelector('[data-testid="list"]');
+      if (!list) return { err: 'no-list' };
+      const long = [];
+      const ro = new PerformanceObserver((l) => {
+        for (const e of l.getEntries()) long.push(Math.round(e.duration));
+      });
+      ro.observe({ type: 'longtask', buffered: false });
+      const max = list.scrollHeight - list.clientHeight;
+      const frames = [];
+      let last = performance.now();
+      for (let i = 1; i <= 20; i++) {
+        list.scrollTop = Math.round((max * i) / 20);
+        await new Promise((r) => requestAnimationFrame(r));
+        const now = performance.now();
+        frames.push(Math.round(now - last));
+        last = now;
+      }
+      await new Promise((r) => setTimeout(r, 400));
+      ro.disconnect();
+      list.scrollTop = 0;
+      return {
+        rows: document.querySelectorAll('[data-testid="row"]').length,
+        maxFrame: Math.max(...frames),
+        long,
+      };
+    })()`).catch(() => ({ err: 'eval' }));
+    console.log(
+      `   [DBG] 3000 行连续滚动：最大帧间隔 ${scrollPerf.maxFrame}ms · 长任务 ${JSON.stringify(scrollPerf.long)}`,
+    );
+    check(
+      '3000 行列表连续滚动：没有 >200ms 长任务',
+      scrollPerf.err === undefined && scrollPerf.rows >= 1000 && scrollPerf.long.every((d) => d <= 200),
+      JSON.stringify(scrollPerf),
+    );
+
+    const searchPerf = await ev(`(async () => {
+      const input = document.querySelector('[data-testid="search"]');
+      if (!input) return { err: 'no-search' };
+      const long = [];
+      const ro = new PerformanceObserver((l) => {
+        for (const e of l.getEntries()) long.push(Math.round(e.duration));
+      });
+      ro.observe({ type: 'longtask', buffered: false });
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const t0 = performance.now();
+      setter.call(input, 'bl-');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      let rows = 0;
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        rows = document.querySelectorAll('[data-testid="row"]').length;
+        if (rows > 0) break;
+      }
+      const settled = Math.round(performance.now() - t0);
+      await new Promise((r) => setTimeout(r, 400));
+      ro.disconnect();
+      // 还原搜索状态，后面的用例回到普通浏览
+      setter.call(input, '');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return { rows, settled, long };
+    })()`).catch(() => ({ err: 'eval' }));
+    console.log(
+      `   [DBG] 全库搜索 3000 条命中：结果 ${searchPerf.rows} 行 · ${searchPerf.settled}ms · 长任务 ${JSON.stringify(searchPerf.long)}`,
+    );
+    check(
+      '1000+ 书签全库搜索：结果有渲染且没有 >200ms 长任务',
+      searchPerf.err === undefined && searchPerf.rows > 0 && searchPerf.long.every((d) => d <= 200),
+      JSON.stringify(searchPerf),
+    );
+
+    check(
+      '大文件夹列表仍能响应（不被几千行 DOM 拖死）',
+      allRows > 0 && elapsed < 10000,
+      JSON.stringify({ rows: allRows, elapsed }),
+    );
   }
 
   /* ══════════ 9.5 无障碍：可点元素必须有可访问名称 ══════════ */
@@ -4944,6 +5147,130 @@ async function run() {
       repaired.clicked === true && repaired.after === repaired.before,
       JSON.stringify(repaired),
     );
+
+    /*
+     * 健康检查的「去配置」必须真的把人带到能填的地方，而不是一个点了没反应的按钮。
+     *
+     * 缺陷：旧实现 getElementById('api-key') 后 focus——但 #api-key 只在
+     * provider 需要 Key 时渲染，且用户在健康检查分区时它远在视口外。
+     * 现在走 markai:focus-config-field：先跳到「AI 服务」，再聚焦第一个空字段。
+     */
+    await ev(`(async () => {
+      const d = await chrome.storage.local.get('markai.config');
+      const cfg = d['markai.config'] || {};
+      await chrome.storage.local.set({ 'markai.config': { ...cfg, providerId: 'deepseek', baseUrl: '', model: '', apiKey: '' } });
+      return true;
+    })()`);
+    await cdp.send('Page.reload', {}, sessionId);
+    await sleep(1200);
+    await waitFor(async () => (await ev(`/健康分/.test(document.body.innerText)`).catch(() => false)) === true, 8000);
+    await waitFor(async () => (await ev(`!!document.querySelector('button') && [...document.querySelectorAll('button')].some(b => (b.textContent||'').trim() === '去配置')`).catch(() => false)) === true, 5000);
+    const goto = await ev(`(async () => {
+      const btn = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '去配置');
+      if (!btn) return { ok: false, reason: 'no-button' };
+      btn.click();
+      for (let i = 0; i < 60; i++) {
+        const el = document.getElementById('base-url');
+        if (el && document.activeElement === el) {
+          const r = el.getBoundingClientRect();
+          return {
+            ok: true,
+            id: el.id,
+            inViewport: r.top >= 0 && r.bottom <= window.innerHeight,
+            section: (document.getElementById('ai')?.getBoundingClientRect().top ?? -1),
+          };
+        }
+        await new Promise((res) => setTimeout(res, 100));
+      }
+      return {
+        ok: false,
+        reason: 'focus did not land',
+        active: document.activeElement?.id || document.activeElement?.tagName,
+      };
+    })()`);
+    check(
+      '健康检查「去配置」跳到 AI 服务并聚焦第一个空字段（且在视口内）',
+      goto.ok === true && goto.id === 'base-url' && goto.inViewport === true,
+      JSON.stringify(goto),
+    );
+
+    /*
+     * 880px 高的视口里，整理记录的底部操作区不能被长内容推出视口。
+     * 旧实现把 children 与 footer 放在同一个滚动容器里；现在 footer 固定在面板底部。
+     */
+    /*
+     * 必须回到 page.html：整理记录是书签列表/聊天那边的对话框，
+     * 设置页里根本没有这个 dialog（在设置页上测只会得到 no-dialog 的假失败）。
+     */
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 430, height: 880, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await cdp.send('Page.navigate', { url: `chrome-extension://${EXT_ID}/page.html` }, sessionId).catch(() => {});
+    await sleep(1000);
+    await waitFor(async () => (await ev(`!!document.querySelector('[data-testid="topbar"]')`).catch(() => false)) === true, 8000);
+    const footer = await ev(`(async () => {
+      // 种子一个带大量记录 + 待确认批次的整理记录，撑到需要滚动
+      const bar = (await chrome.bookmarks.getTree())[0].children.find((c) => c.id === '1');
+      const target = await chrome.bookmarks.create({ parentId: bar.id, title: 'E2E-880-footer' });
+      const root = await chrome.bookmarks.create({ parentId: bar.id, title: '自动整理' });
+      const batch = await chrome.bookmarks.create({ parentId: root.id, title: 'E2E-880-footer' });
+      for (let i = 0; i < 12; i++) {
+        const cat = await chrome.bookmarks.create({ parentId: batch.id, title: '分类 ' + i });
+        for (let k = 0; k < 6; k++) {
+          await chrome.bookmarks.create({ parentId: cat.id, title: 'E2E-880-' + i + '-' + k, url: 'https://e2e880.test/' + i + '/' + k });
+        }
+      }
+      await chrome.storage.local.set({ 'markai.organize.staged': {
+        batches: [{ batchId: batch.id, title: 'E2E-880-footer', targetParentId: target.id, targetTitle: 'E2E-880-footer', createdAt: Date.now() }],
+        rootId: root.id,
+      } });
+      await chrome.storage.local.set({ 'markai.organize.log': Array.from({ length: 40 }, (_, i) => ({
+        id: 'e2e880-' + i,
+        at: Date.now() - i * 60000,
+        title: 'E2E 记录 ' + i,
+        url: 'https://e2e880.test/' + i,
+        domain: 'e2e880.test',
+        target: '书签栏 > E2E-880-footer',
+        action: 'moved',
+        detail: '移动到「分类 ' + (i % 12) + '」',
+      })) });
+      return { target: target.id, batch: batch.id, root: root.id };
+    })()`);
+    // 打开整理记录（先通过页面上的真实入口，避免只测 DOM）
+    const opened = await ev(`(() => {
+      document.dispatchEvent(new CustomEvent('markai:open-organize-log'));
+      return true;
+    })()`);
+    await waitFor(async () => (await ev(`!!document.querySelector('[data-testid="organize-log"]')`).catch(() => false)) === true, 5000);
+    const foot = await ev(`(() => {
+      const d = document.querySelector('[data-testid="organize-log"]');
+      if (!d) return { ok: false, reason: 'no-dialog' };
+      const close = [...d.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '关闭');
+      if (!close) return { ok: false, reason: 'no-close' };
+      const r = close.getBoundingClientRect();
+      const box = d.getBoundingClientRect();
+      return {
+        ok: true,
+        vh: window.innerHeight,
+        closeTop: Math.round(r.top),
+        closeBottom: Math.round(r.bottom),
+        panelBottom: Math.round(box.bottom),
+        visible: r.top >= 0 && r.bottom <= window.innerHeight,
+      };
+    })()`);
+    check(
+      '整理记录底部操作区在 880px 高视口内始终可见（内容滚动、footer 固定）',
+      opened === true && foot.ok === true && foot.visible === true,
+      JSON.stringify(foot),
+    );
+    await ev(`(async () => {
+      const bar = (await chrome.bookmarks.getTree())[0].children.find((c) => c.id === '1');
+      for (const n of bar.children || []) {
+        if ((n.title || '') === 'E2E-880-footer') await chrome.bookmarks.removeTree(n.id).catch(() => {});
+        if ((n.title || '') === '自动整理') await chrome.bookmarks.removeTree(n.id).catch(() => {});
+      }
+      await chrome.storage.local.remove('markai.organize.staged');
+      await chrome.storage.local.remove('markai.organize.log');
+      return true;
+    })()`).catch(() => {});
   }
 
   /* ══════════ 11. 收尾：清理数据 ══════════ */

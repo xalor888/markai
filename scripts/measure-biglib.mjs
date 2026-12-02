@@ -18,9 +18,14 @@ const RUNS = Number(process.argv[3] ?? 3);
 
 const PORT = 9393;
 const CDP = `http://127.0.0.1:${PORT}`;
-const OUT = '/Users/xalor/Documents/markai/.output/chrome-mv3';
+/*
+ * 默认用**本仓库**的构建产物。写死主工作区路径时，在 Orca worktree 里量的是
+ * 另一份代码，数字对当前分支没有意义；需要测别的产物时用 MARKAI_OUT 覆盖。
+ */
+const OUT = process.env.MARKAI_OUT || new URL('../.output/chrome-mv3', import.meta.url).pathname;
 const CHROME =
-  '/Users/xalor/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
+  process.env.CHROME_BIN ||
+  '/Users/xalor/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 const EXT = 'ojlfhclcoecgjbgklbjcbcfbjjjlhjhd';
 const PROFILE = `/tmp/mk-biglib-${process.pid}`;
 

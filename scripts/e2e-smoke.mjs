@@ -4515,9 +4515,17 @@ async function run() {
     })()`);
     check('前置：重载后树上确实有大库数据', dbgReload.hasBig === true, JSON.stringify(dbgReload));
 
-    // 点「全部展开」
+    // 点「全部展开」，同时观察主线程长任务（>50ms 的 entry 全记下来）
     const t0 = Date.now();
-    await ev(`(() => {
+    const expandClicked = await ev(`(() => {
+      window.__treeLong = [];
+      try {
+        const ro = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) window.__treeLong.push(Math.round(e.duration));
+        });
+        ro.observe({ type: 'longtask', buffered: false });
+        window.__treeRo = ro;
+      } catch (e) {}
       const btns = [...document.querySelectorAll('button')];
       const b = btns.find((x) => (x.getAttribute('title') || x.textContent || '').includes('全部展开'));
       if (b) b.click();
@@ -4537,9 +4545,23 @@ async function run() {
     );
     const rows = await ev(`document.querySelectorAll('[data-testid="tree-node"]').length`);
     const elapsed = Date.now() - tRows0;
-    console.log(`   [DBG] 全部展开：${rows} 行，耗时 ${elapsed}ms`);
+    await sleep(300);
+    const treeLong = await ev(`(() => {
+      const ro = window.__treeRo;
+      if (ro) ro.disconnect();
+      const long = window.__treeLong || [];
+      delete window.__treeRo;
+      delete window.__treeLong;
+      return long;
+    })()`);
+    console.log(`   [DBG] 全部展开：${rows} 行，耗时 ${elapsed}ms，长任务 ${JSON.stringify(treeLong)}`);
     check('大库全部展开：把真实行数记下来（优化的对比基线）', rows > 0, JSON.stringify({ rows, elapsed, NF, NB }));
     check('大库全部展开后界面仍能响应（不被 2 万行 DOM 拖死）', rows > 0 && elapsed < 8000, JSON.stringify({ rows, elapsed }));
+    check(
+      '大库树展开：没有 >200ms 长任务',
+      expandClicked === true && treeLong.every((d) => d <= 200),
+      JSON.stringify({ rows, long: treeLong }),
+    );
 
     // 渲染上限：必须既盖住 DOM 量，又**给出出口**（不能静默少显示一批）
     const capped = await ev(`(() => {
@@ -4574,10 +4596,12 @@ async function run() {
 
   /* ══════════ 9.5-big2 单文件夹挂几千条书签时的列表渲染 ══════════
    *
-   * 树那边已经加了 800 行上限（0.2.137），但**中栏列表**没有：
-   * `getChildren` 返回多少就渲染多少行（items.map 直接摊平）。
-   * 一个文件夹里直接挂几千条书签（整理后的库完全可能这样）会一次挂几千个 DOM 节点。
-   * 这里用真实浏览器量出来，作为加帽优化的前后对比基线。
+   * 树那边 0.2.137 就加了 800 行上限，但**中栏列表**一直到 0.2.185 都是
+   * `getChildren` 返回多少就渲染多少行（items.map 直接摊平）。一个文件夹里
+   * 直接挂几千条书签（整理后的库完全可能这样）会一次挂几千个 DOM 节点。
+   *
+   * 0.2.186 起列表同样只挂前 800 行 +「显示更多」出口。这里用真实浏览器
+   * 量首屏、连续滚动、全库搜索三条路径的 PerformanceObserver 长任务，防回退。
    */
   console.log('\n[9.5-big2] 单文件夹几千条书签的列表渲染');
   {
@@ -4616,6 +4640,14 @@ async function run() {
     await waitFor(async () => (await ev(`document.querySelectorAll('[data-testid="row"]').length > 0`).catch(() => false)) === true, 8000);
     await sleep(500);
     const picked = await ev(`(() => {
+      window.__listLong = [];
+      try {
+        const ro = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) window.__listLong.push(Math.round(e.duration));
+        });
+        ro.observe({ type: 'longtask', buffered: false });
+        window.__listRo = ro;
+      } catch (e) {}
       const rows = [...document.querySelectorAll('[data-testid="row"]')];
       const t = rows.find((r) => (r.getAttribute('title')||'').includes('biglist'));
       if (!t) return { ok: false, n: rows.length, sample: rows.slice(0,3).map(r=>r.getAttribute('title')) };
@@ -4638,6 +4670,62 @@ async function run() {
     const rowsAppeared = Date.now() - tRows0;
     const rows = await ev(`document.querySelectorAll('[data-testid="row"]').length`);
     const elapsed = rowsAppeared;
+    await sleep(300);
+    const firstPaintLong = await ev(`(() => {
+      const ro = window.__listRo;
+      if (ro) ro.disconnect();
+      const long = window.__listLong || [];
+      delete window.__listRo;
+      delete window.__listLong;
+      return long;
+    })()`);
+    console.log(`   [DBG] 3000 行首屏长任务：${JSON.stringify(firstPaintLong)}`);
+    check(
+      '3000 行列表首屏：没有 >200ms 长任务',
+      picked.ok === true && rows > 0 && firstPaintLong.every((d) => d <= 200),
+      JSON.stringify({ rows, long: firstPaintLong }),
+    );
+    const listCap = await ev(`(() => {
+      const btn = document.querySelector('[data-testid="list-show-more"]');
+      return {
+        hasBtn: !!btn,
+        text: (btn?.textContent || '').replace(/\\s+/g, ' ').trim(),
+        rows: document.querySelectorAll('[data-testid="row"]').length,
+      };
+    })()`);
+    check(
+      '3000 行文件夹首屏只挂 800 行，并说清还剩多少（不静默少显示）',
+      listCap.hasBtn === true && listCap.rows <= 800 && /还有 2200 项未显示/.test(listCap.text),
+      JSON.stringify(listCap),
+    );
+    const moreBefore = listCap.rows;
+    await ev(`(() => {
+      document.querySelector('[data-testid="list-show-more"]')?.click();
+      return true;
+    })()`);
+    const moreGrew = await waitFor(
+      async () => (await ev(`document.querySelectorAll('[data-testid="row"]').length`)) > moreBefore,
+      5000,
+    );
+    check('点「显示更多」能继续加载（出口不是死的）', moreGrew === true, JSON.stringify({ moreBefore }));
+    /*
+     * 连续补满，让滚动基准覆盖真实 3000 行 DOM；
+     * 首屏仍只挂 800 行，这里测的是"用户主动展开后的滚动"。
+     */
+    for (let i = 0; i < 5; i++) {
+      const n = await ev(`document.querySelectorAll('[data-testid="row"]').length`);
+      if (n >= N) break;
+      await ev(`(() => {
+        document.querySelector('[data-testid="list-show-more"]')?.click();
+        return true;
+      })()`);
+      await waitFor(
+        async () => (await ev(`document.querySelectorAll('[data-testid="row"]').length`)) > n,
+        5000,
+      );
+    }
+    const allRows = await ev(`document.querySelectorAll('[data-testid="row"]').length`);
+    check('连续「显示更多」能读到全部 3000 行', allRows >= N, JSON.stringify({ allRows, N }));
     // 纯渲染耗时：单独再挂一次同样的行数，量 DOM 挂载本身
     // 行数是 Node 侧的变量，必须**插值**传进浏览器表达式
     /*
@@ -4673,8 +4761,95 @@ async function run() {
       return { afterRaf: Math.round(afterRaf), long: marks };
     })()`).catch(() => null);
     console.log(`   [DBG] 取数据 ${JSON.stringify(dataOnly)}ms · 整段 ${elapsed}ms · 分段 ${JSON.stringify(phases)}`);
-    check('大文件夹列表：把真实行数记下来（优化的对比基线）', rows > 0, JSON.stringify({ rows, elapsed, N }));
-    check('大文件夹列表仍能响应（不被几千行 DOM 拖死）', rows > 0 && elapsed < 10000, JSON.stringify({ rows, elapsed }));
+    check(
+      '大文件夹列表：把真实行数记下来（优化的对比基线）',
+      allRows >= N,
+      JSON.stringify({ rows: allRows, elapsed, N }),
+    );
+
+    /*
+     * 滚动与搜索的 long task 证据。
+     *
+     * 3000 行不是只测「挂载一次多少钱」：真实使用是滚轮/触控板连续滚动，
+     * 以及输入关键词后整库搜索 + 结果列表重渲染。两条路径都用
+     * PerformanceObserver('longtask') 在页面主线程上量，>200ms 的长任务必须为 0。
+     */
+    const scrollPerf = await ev(`(async () => {
+      const list = document.querySelector('[data-testid="list"]');
+      if (!list) return { err: 'no-list' };
+      const long = [];
+      const ro = new PerformanceObserver((l) => {
+        for (const e of l.getEntries()) long.push(Math.round(e.duration));
+      });
+      ro.observe({ type: 'longtask', buffered: false });
+      const max = list.scrollHeight - list.clientHeight;
+      const frames = [];
+      let last = performance.now();
+      for (let i = 1; i <= 20; i++) {
+        list.scrollTop = Math.round((max * i) / 20);
+        await new Promise((r) => requestAnimationFrame(r));
+        const now = performance.now();
+        frames.push(Math.round(now - last));
+        last = now;
+      }
+      await new Promise((r) => setTimeout(r, 400));
+      ro.disconnect();
+      list.scrollTop = 0;
+      return {
+        rows: document.querySelectorAll('[data-testid="row"]').length,
+        maxFrame: Math.max(...frames),
+        long,
+      };
+    })()`).catch(() => ({ err: 'eval' }));
+    console.log(
+      `   [DBG] 3000 行连续滚动：最大帧间隔 ${scrollPerf.maxFrame}ms · 长任务 ${JSON.stringify(scrollPerf.long)}`,
+    );
+    check(
+      '3000 行列表连续滚动：没有 >200ms 长任务',
+      scrollPerf.err === undefined && scrollPerf.rows >= 1000 && scrollPerf.long.every((d) => d <= 200),
+      JSON.stringify(scrollPerf),
+    );
+
+    const searchPerf = await ev(`(async () => {
+      const input = document.querySelector('[data-testid="search"]');
+      if (!input) return { err: 'no-search' };
+      const long = [];
+      const ro = new PerformanceObserver((l) => {
+        for (const e of l.getEntries()) long.push(Math.round(e.duration));
+      });
+      ro.observe({ type: 'longtask', buffered: false });
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const t0 = performance.now();
+      setter.call(input, 'bl-');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      let rows = 0;
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        rows = document.querySelectorAll('[data-testid="row"]').length;
+        if (rows > 0) break;
+      }
+      const settled = Math.round(performance.now() - t0);
+      await new Promise((r) => setTimeout(r, 400));
+      ro.disconnect();
+      // 还原搜索状态，后面的用例回到普通浏览
+      setter.call(input, '');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return { rows, settled, long };
+    })()`).catch(() => ({ err: 'eval' }));
+    console.log(
+      `   [DBG] 全库搜索 3000 条命中：结果 ${searchPerf.rows} 行 · ${searchPerf.settled}ms · 长任务 ${JSON.stringify(searchPerf.long)}`,
+    );
+    check(
+      '1000+ 书签全库搜索：结果有渲染且没有 >200ms 长任务',
+      searchPerf.err === undefined && searchPerf.rows > 0 && searchPerf.long.every((d) => d <= 200),
+      JSON.stringify(searchPerf),
+    );
+
+    check(
+      '大文件夹列表仍能响应（不被几千行 DOM 拖死）',
+      allRows > 0 && elapsed < 10000,
+      JSON.stringify({ rows: allRows, elapsed }),
+    );
   }
 
   /* ══════════ 9.5 无障碍：可点元素必须有可访问名称 ══════════ */

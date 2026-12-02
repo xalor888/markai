@@ -56,6 +56,16 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 ];
 
 /**
+ * 列表一次最多渲染多少行。
+ *
+ * 中栏列表不是虚拟列表：`items.map` 有多少挂多少。单文件夹挂 3000 条时，
+ * 真实浏览器（PerformanceObserver longtask）实测首屏出现 133ms / 243ms 长任务，
+ * 超过「1000+ 书签首屏无 >200ms 长任务」的预算。前 800 行足够覆盖首屏与绝大多数
+ * 文件夹的日常浏览，剩余行用「显示更多」按需加载；搜索本身另有 100 条上限。
+ */
+const LIST_RENDER_LIMIT = 800;
+
+/**
  * 书签列表（中栏）：当前文件夹内容 / 搜索结果。
  * 原生交互：完整右键菜单、排序、键盘导航（↑↓ Enter Delete Ctrl+A）、多选交给 Agent。
  * compact：侧边栏窄布局下隐藏排序控件，避免工具栏溢出。
@@ -180,6 +190,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
   }, []);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [anchorIndex, setAnchorIndex] = useState<number | null>(null);
+  /** 列表渲染上限：大文件夹/标签视图只挂前 N 行，其余走「显示更多」 */
+  const [listRenderLimit, setListRenderLimit] = useState(LIST_RENDER_LIMIT);
   /** 多选操作条的「更多」弹出菜单 */
   const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
   /** 标签：id -> tags；activeTag 为 null 表示不筛选 */
@@ -366,6 +378,24 @@ export function BookmarkList({ className, compact = false }: { className?: strin
     });
     return list;
   }, [rawItems, sortBy, browsing]);
+  /*
+   * 渲染帽不是数据帽：`items` 仍是完整集合，键盘全选/复制/拖动语义不变，
+   * 只有 DOM 行数被封顶。切换文件夹/搜索词/标签时回到默认帽，避免停留在上次的高帽。
+   */
+  const shownItems = useMemo(
+    () => (items && items.length > listRenderLimit ? items.slice(0, listRenderLimit) : items),
+    [items, listRenderLimit],
+  );
+  const hiddenItemCount = (items?.length ?? 0) - (shownItems?.length ?? 0);
+  useEffect(() => {
+    setListRenderLimit(LIST_RENDER_LIMIT);
+  }, [selectedFolderId, query, effectiveTag]);
+  // 键盘导航（End/PageDown）走到帽外时自动补一档，高亮行必须有真实 DOM 可滚动到
+  useEffect(() => {
+    if (activeIndex >= listRenderLimit) {
+      setListRenderLimit((v) => Math.max(v + LIST_RENDER_LIMIT, activeIndex + 1));
+    }
+  }, [activeIndex, listRenderLimit]);
 
   /** 搜索结果分组：索引必须与应用排序后的 `items` 对齐，否则组头会插在错误的行前 */
   const folderResultCount = useMemo(
@@ -1335,54 +1365,67 @@ export function BookmarkList({ className, compact = false }: { className?: strin
         ) : loading ? (
           <p className="px-2 py-4 text-center text-xs text-muted-foreground">加载中…</p>
         ) : items && items.length > 0 ? (
-          items.map((node, i) => (
-            <Fragment key={node.id}>
-              {/* 搜索结果分组头：文件夹与书签不再混成一条流水账 */}
-              {!browsing && i === 0 && folderResultCount > 0 && (
-                <div className="px-3 pt-3 pb-1 text-2xs font-medium text-muted-foreground">
-                  文件夹 <span className="tabular-nums text-muted-foreground/50">{folderResultCount}</span>
-                </div>
-              )}
-              {!browsing && i === firstBookmarkResult && firstBookmarkResult >= 0 && (
-                <div className="px-3 pt-3 pb-1 text-2xs font-medium text-muted-foreground">
-                  书签{' '}
-                  <span className="tabular-nums text-muted-foreground/50">
-                    {items.length - folderResultCount}
-                  </span>
-                </div>
-              )}
-              <BookmarkRow
-                node={node}
-                index={i}
-                compact={compact}
-                active={i === activeIndex}
-                selected={selectedSet.has(node.id)}
-                dropTarget={dropTarget}
-                query={query}
-                searching={!browsing}
-                semantic={semanticIdSet.has(node.id)}
-                folderCount={folderCounts[node.id]}
-                {...(tagMap[node.id]?.length
-                  ? {
-                      tagCount: tagMap[node.id]!.length,
-                      tagSummary: tagMap[node.id]!.join(' · '),
-                      tagColor: colorVarOf(colorForTag(tagColors, tagMap[node.id]![0]!)),
-                      tagFirst: tagMap[node.id]![0]!,
-                      onTagClick: handleTagFilter,
-                    }
-                  : {})}
-                onRename={handleRenameRow}
-                onToggle={handleToggleRow}
-                onToggleClick={handleToggleClickRow}
-                onActivate={handleActivateRow}
-                onOpen={handleOpenRow}
-                onContextMenu={handleContextMenuRow}
-                onDragOverRow={handleRowDragOver}
-                onDragLeaveRow={handleRowDragLeave}
-                onDropRow={handleRowDrop}
-              />
-            </Fragment>
-          ))
+          <>
+            {(shownItems ?? []).map((node, i) => (
+              <Fragment key={node.id}>
+                {/* 搜索结果分组头：文件夹与书签不再混成一条流水账 */}
+                {!browsing && i === 0 && folderResultCount > 0 && (
+                  <div className="px-3 pt-3 pb-1 text-2xs font-medium text-muted-foreground">
+                    文件夹{' '}
+                    <span className="tabular-nums text-muted-foreground/50">{folderResultCount}</span>
+                  </div>
+                )}
+                {!browsing && i === firstBookmarkResult && firstBookmarkResult >= 0 && (
+                  <div className="px-3 pt-3 pb-1 text-2xs font-medium text-muted-foreground">
+                    书签{' '}
+                    <span className="tabular-nums text-muted-foreground/50">
+                      {items.length - folderResultCount}
+                    </span>
+                  </div>
+                )}
+                <BookmarkRow
+                  node={node}
+                  index={i}
+                  compact={compact}
+                  active={i === activeIndex}
+                  selected={selectedSet.has(node.id)}
+                  dropTarget={dropTarget}
+                  query={query}
+                  searching={!browsing}
+                  semantic={semanticIdSet.has(node.id)}
+                  folderCount={folderCounts[node.id]}
+                  {...(tagMap[node.id]?.length
+                    ? {
+                        tagCount: tagMap[node.id]!.length,
+                        tagSummary: tagMap[node.id]!.join(' · '),
+                        tagColor: colorVarOf(colorForTag(tagColors, tagMap[node.id]![0]!)),
+                        tagFirst: tagMap[node.id]![0]!,
+                        onTagClick: handleTagFilter,
+                      }
+                    : {})}
+                  onRename={handleRenameRow}
+                  onToggle={handleToggleRow}
+                  onToggleClick={handleToggleClickRow}
+                  onActivate={handleActivateRow}
+                  onOpen={handleOpenRow}
+                  onContextMenu={handleContextMenuRow}
+                  onDragOverRow={handleRowDragOver}
+                  onDragLeaveRow={handleRowDragLeave}
+                  onDropRow={handleRowDrop}
+                />
+              </Fragment>
+            ))}
+            {hiddenItemCount > 0 && (
+              <button
+                type="button"
+                data-testid="list-show-more"
+                onClick={() => setListRenderLimit((v) => v + LIST_RENDER_LIMIT)}
+                className="mt-1 w-full rounded-sm border border-dashed border-border px-2 py-1.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                还有 {hiddenItemCount} 项未显示 · 点击继续加载
+              </button>
+            )}
+          </>
         ) : (
           <div
             data-testid="empty-state"

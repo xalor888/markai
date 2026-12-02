@@ -62,7 +62,8 @@ MARKAI_REAL_MODEL=opendesign/deepseek-v4-flash node scripts/agent-real-tasks.mjs
 
 | 测量 | 命令 | 结果 |
 | --- | --- | --- |
-| 3000 条列表渲染 | `npm run test:e2e`（9.5-big2） | 3000 行挂载 8ms · 排序重渲染 24ms · longtask `[]` |
+| 3000 条列表取数 + 排序 | `npm run test:e2e`（9.5-big2） | 取数 13ms · 排序重渲染 24ms · longtask `[]`（**不含首屏 DOM 挂载**） |
+| 3000 条列表首屏（补测） | 同上 · PerformanceObserver | longtask `133/243ms`，超过 200ms 预算；0.2.186 已加 800 行渲染帽（首屏 87ms） |
 | 3000 条全库搜索 | `node scripts/measure-biglib.mjs 3000 3` | `search({})` 5–6ms/次 |
 | 3000 条树遍历 | 同上 | flatten / collectFolders 均 <1ms/次 |
 | 800 行树展开 | `npm run test:e2e`（9.5-big） | 21ms · 有「还有 N 项未显示」出口 |

@@ -1013,7 +1013,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
   return (
     <div className={cn('animate-fade-in relative flex h-full min-h-0 min-w-0 flex-col bg-background', className)}>
       {/* 工具栏：左边"你在看什么"，右边"怎么排、怎么整理" */}
-      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-4">
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background px-3 min-[320px]:gap-3 min-[320px]:px-4">
         <div className="min-w-0 flex-1">
           {overview ? (
             <div className="flex min-w-0 items-center gap-1.5">
@@ -1050,7 +1050,13 @@ export function BookmarkList({ className, compact = false }: { className?: strin
                 <span className="truncate text-sm font-semibold text-foreground">全部书签</span>
               ) : null}
               {children && (
-                <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground">
+                <span
+                  className={cn(
+                    'shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground',
+                    // 260px 侧栏里标题首先要有地方显示；项数在 ≥320px 再出现
+                    compact ? 'hidden min-[320px]:inline-flex' : '',
+                  )}
+                >
                   {children.length} 项
                 </span>
               )}
@@ -1093,7 +1099,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 min-[320px]:gap-1.5">
           {/* 搜索模式打开全部结果（去重，最多 25 个；侧边栏窄布局用图标） */}
           {!browsing && (searchResults?.length ?? 0) > 0 && (
             <Button
@@ -1112,7 +1118,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
            * 视图切换：概览 / 列表 / 时间线 三个状态一眼可见。
            * 「概览」是库级视图（问候 + 指标 + 建议），不写书签；点进具体文件夹会自动回到列表。
            */}
-          <div className="flex items-center rounded-lg bg-muted p-0.5" role="group" aria-label="视图">
+          <div className="flex shrink-0 items-center rounded-lg bg-muted p-0.5" role="group" aria-label="视图">
             <button
               type="button"
               data-testid="overview-toggle"
@@ -1121,7 +1127,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               onClick={() => setOverview(true)}
               title="书签概览：库的状态与管家建议"
               className={cn(
-                'flex h-7 items-center gap-1 rounded-md px-2 text-2xs transition-colors',
+                'flex h-7 items-center gap-1 rounded-md text-2xs transition-colors',
+                compact ? 'px-1 min-[320px]:px-1.5' : 'px-2',
                 overview ? 'bg-card font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -1138,7 +1145,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               }}
               title="文件夹列表"
               className={cn(
-                'flex h-7 items-center gap-1 rounded-md px-2 text-2xs transition-colors',
+                'flex h-7 items-center gap-1 rounded-md text-2xs transition-colors',
+                compact ? 'px-1 min-[320px]:px-1.5' : 'px-2',
                 !overview && sortBy !== 'time'
                   ? 'bg-card font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -1158,7 +1166,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               }}
               title="时间线：按收藏时间看全部书签"
               className={cn(
-                'flex h-7 items-center gap-1 rounded-md px-2 text-2xs transition-colors',
+                'flex h-7 items-center gap-1 rounded-md text-2xs transition-colors',
+                compact ? 'px-1 min-[320px]:px-1.5' : 'px-2',
                 !overview && sortBy === 'time'
                   ? 'bg-card font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -1174,18 +1183,27 @@ export function BookmarkList({ className, compact = false }: { className?: strin
            * 加上左侧图标与右侧箭头 112px 刚好放得下「按添加时间」而不被截断）。
            */}
           {!overview && (
-            <div className={cn('relative shrink-0', compact ? 'w-28' : 'w-[124px]')} title="排序">
+            <div
+              className={cn('relative shrink-0', compact ? 'w-7 min-[320px]:w-28' : 'w-[124px]')}
+              title={`排序：${SORT_OPTIONS.find((o) => o.value === sortBy)?.label ?? '原始顺序'}`}
+            >
               <ArrowDownUp className="pointer-events-none absolute top-1/2 left-1.5 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
               <select
                 data-testid="sort"
                 value={sortBy}
+                aria-label={`排序：${SORT_OPTIONS.find((o) => o.value === sortBy)?.label ?? '原始顺序'}`}
                 disabled={!browsing}
                 onChange={(e) => {
                   setSortBy(e.target.value as SortKey);
                   setAnchorIndex(null);
                   setActiveIndex(-1); // 排序后行序变化，保留高亮会指向另一个书签（Enter/Delete 错对象）
                 }}
-                className="h-8 w-full appearance-none truncate rounded-lg border border-border bg-card pl-6 pr-6 text-2xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50"
+                className={cn(
+                  'h-8 w-full appearance-none truncate rounded-lg border border-border bg-card text-2xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50',
+                  compact
+                    ? 'pl-0 pr-0 text-transparent min-[320px]:pl-6 min-[320px]:pr-6 min-[320px]:text-foreground'
+                    : 'pl-6 pr-6 text-foreground',
+                )}
               >
                 {SORT_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -1194,7 +1212,10 @@ export function BookmarkList({ className, compact = false }: { className?: strin
                 ))}
               </select>
               <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-1.5 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+                className={cn(
+                  'pointer-events-none absolute top-1/2 right-1.5 h-3 w-3 -translate-y-1/2 text-muted-foreground',
+                  compact ? 'hidden min-[320px]:block' : '',
+                )}
                 aria-hidden="true"
               />
             </div>

@@ -4243,6 +4243,34 @@ async function run() {
         return { vw, scrollOver: document.documentElement.scrollWidth - vw, count: bad.length, first: bad.slice(0, 3) };
       })()`);
       check(`侧边栏在 ${w}px 窄宽度下没有横向溢出`, narrow.scrollOver <= 1, JSON.stringify(narrow));
+      /*
+       * 溢出守卫还不够：`overflow-hidden` 的祖先会把超出的控件**剪掉**，
+       * scrollWidth 不增加，但用户看到的是半个排序框（真实截图里 260px 就是这样）。
+       * 这条直接量工具栏内每个可见控件是否落在侧栏内容区内。
+       */
+      const toolbarFit = await spEval(`(() => {
+        const list = document.querySelector('[data-testid="list"]');
+        if (!list) return { err: 'no-list' };
+        const box = list.getBoundingClientRect();
+        const sels = ['[data-testid="sort"]', '[aria-label="视图"]', '[data-testid="overview-toggle"]',
+          '[aria-label="列表视图"]', '[data-testid="timeline-toggle"]', '[data-testid="more-trigger"]'];
+        const bad = [];
+        for (const sel of sels) {
+          const el = document.querySelector(sel);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          if (r.right > box.right + 1 || r.left < box.left - 1) {
+            bad.push({ sel, left: Math.round(r.left), right: Math.round(r.right), w: Math.round(r.width) });
+          }
+        }
+        return { box: { left: Math.round(box.left), right: Math.round(box.right) }, bad };
+      })()`);
+      check(
+        `侧边栏 ${w}px 下工具栏控件都在内容区内（不被 overflow 剪掉）`,
+        toolbarFit.err === undefined && toolbarFit.bad.length === 0,
+        JSON.stringify(toolbarFit),
+      );
 
       /*
        * 更要紧的是**抽屉打开时**：流式期间 compact 模式会自动打开 Agent 面板

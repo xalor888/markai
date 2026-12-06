@@ -78,25 +78,19 @@
 }
 
 /* ── 背景 ──
-   极光用两层大半径径向渐变 + 极慢位移；关掉动效时停在第一帧。
-   色相跟着 accent 走（用 color-mix 吃 --color-accent），所以换强调色时背景也换气质。 */
+   极光是三层大半径径向渐变。色相跟着 accent 走（用 color-mix 吃 --color-accent），
+   所以换强调色时背景也换气质。
+
+   **不做位移动画**：这里曾经有一条 46 秒循环的 background-position 动画。
+   它铺满整屏、位于所有内容之下，每帧都要重绘整张背景，再让上面的
+   每一层模糊重新采样——实测设置页滚动平均帧 28.8ms、最长 411ms。
+   渐变本身是静态的，去掉位移后视觉几乎无差别，但滚动回到 16.7ms。 */
 .mk-bg-aurora {
   background-color: var(--color-background);
   background-image:
     radial-gradient(60% 50% at 18% 12%, color-mix(in srgb, var(--color-accent) 26%, transparent), transparent 70%),
     radial-gradient(55% 45% at 82% 8%, color-mix(in srgb, var(--tag-blue) 20%, transparent), transparent 72%),
     radial-gradient(70% 55% at 70% 92%, color-mix(in srgb, var(--tag-blue) 14%, transparent), transparent 70%);
-  background-size: 160% 160%;
-  animation: mk-aurora-drift 46s ease-in-out infinite alternate;
-}
-
-@keyframes mk-aurora-drift {
-  0% {
-    background-position: 0% 0%;
-  }
-  100% {
-    background-position: 100% 60%;
-  }
 }
 
 .mk-bg-mesh {

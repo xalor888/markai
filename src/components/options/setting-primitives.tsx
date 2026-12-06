@@ -1,17 +1,13 @@
 /**
- * ── 设置页的两种基本块：分区卡片 与 设置行 ──
+ * ── 设置页的两种基本块：分组 与 设置行 ──
  *
- * 旧版是「一条分隔线 + 三段竖排字段」：六个区各自裸露在同一个背景上，
- * 字段标签在上、控件在下、说明在最后。信息没错，但扫视时找不到边界——
- * 用户看到的是"一整根很长的表单"，而不是"几组可以分别理解的设置"。
+ * 结构只有两层：
+ *  - `SettingsSection`：一个分组标题（可带一句说明）+ 若干行；
+ *  - `SettingRow`：标签与说明在左、控件右对齐；`ToggleRow` 是整行可点的开关。
  *
- * 这一版把结构显式化：
- *  - `SettingsSection`：一张卡片，头部有一个图标块 + 标题 + 一句"这块是干什么的"；
- *  - `SettingRow`：标签与说明在左、控件右对齐在固定列宽里，形成一个可扫视的列；
- *  - `ToggleRow`：布尔项整行就是一个开关，点击区域覆盖整行（不用瞄准小方块）。
- *
- * 视觉上仍沿用全站的"1px 边框 + 无阴影 + Slate"规范：这不是换皮，
- * 是把"分区 → 字段"的层级用边框、留白与对齐补回来。
+ * 视觉上只用 1px 分隔线和留白。旧版的玻璃卡片、图标玻璃块、内凹行区、
+ * 入场动画全部去掉——它们让每一节都要单独合成一层模糊，
+ * 而设置页的内容密度根本不需要靠这些来分组。
  */
 
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -24,14 +20,14 @@ import { SectionMatchContext, useSectionMatched, useSettingsSearch } from './set
 export interface SettingsSectionProps {
   /** 锚点 id：左侧导航与 `options.html#ai` 这类链接都靠它 */
   id: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon?: React.ComponentType<{ className?: string }>;
   title: string;
   /** 一句话说明这一节在管什么（不是重复标题） */
   description?: string;
   /** 搜索别名：中文叫法 + 英文/术语（`api key base url`） */
   keywords?: string;
   badge?: ReactNode;
-  /** 卡片底部操作条（例如「测试连接」） */
+  /** 分组底部操作条（例如「测试连接」） */
   footer?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -58,7 +54,7 @@ export function SettingsSection({
    *
    * 只数 DOM 里剩下的 `[data-setting-row]`：未命中的行由 SettingRow 返回 null，
    * 所以"还有行"就等于"还有命中项"。layout effect 在绘制前完成，
-   * 因此输入搜索词时不会先闪一下空卡片。
+   * 因此输入搜索词时不会先闪一下空分组。
    */
   useLayoutEffect(() => {
     if (!query || sectionHit) {
@@ -81,50 +77,20 @@ export function SettingsSection({
         id={id}
         hidden={hidden}
         data-settings-section={id}
-        className={cn(
-          'mk-pane mk-pane-card mk-section-enter scroll-mt-24 overflow-hidden rounded-[18px]',
-          'transition-shadow duration-300',
-          className,
-        )}
+        className={cn('scroll-mt-20 border-b border-border pb-2 last:border-b-0', className)}
       >
-        <header className="mk-section-head flex items-center gap-3.5 px-5 py-4">
-          {/*
-           * 图标块用「玻璃上的玻璃」：比卡片再亮一档、带内高光，
-           * 让每节的开头有一个明确的视觉锚点，而不是一排同质化文字。
-           */}
-          <span
-            className={cn(
-              'flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]',
-              'border border-white/60 bg-card/50 text-accent backdrop-blur-md',
-              'shadow-[inset_0_1px_0_rgb(255_255_255/0.9),inset_0_-6px_10px_-8px_rgb(16_24_40/0.35),0_2px_5px_-2px_rgb(16_24_40/0.12)]',
-              'dark:border-white/12 dark:bg-white/[0.07]',
-              'dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.14),inset_0_-6px_10px_-8px_rgb(0_0_0/0.6),0_2px_5px_-2px_rgb(0_0_0/0.4)]',
-            )}
-          >
-            <Icon className="h-4 w-4" />
-          </span>
+        <header className="flex items-center gap-2.5 px-1 pt-5 pb-2.5">
+          {Icon && <Icon className="h-4 w-4 shrink-0 text-accent" />}
           <div className="min-w-0 flex-1">
-            <h2 className="text-md leading-5 font-semibold tracking-tight text-foreground">{title}</h2>
+            <h2 className="text-sm leading-5 font-semibold text-foreground">{title}</h2>
             {description && (
-              <p className="mt-1 max-w-[62ch] text-2xs leading-4 text-muted-foreground">{description}</p>
+              <p className="mt-0.5 max-w-[68ch] text-xs leading-4 text-muted-foreground">{description}</p>
             )}
           </div>
-          {badge && <div className="hidden shrink-0 sm:block">{badge}</div>}
+          {badge && <div className="shrink-0">{badge}</div>}
         </header>
-        {/*
-         * 行容器做一层「内凹」：半透明白/黑底 + 内阴影，
-         * 视觉上把字段收进卡片内部，而不是让 30 行文字平铺在同一张玻璃上。
-         */}
-        <div
-          className={cn(
-            'mk-pane-rows divide-y divide-border/45 border-t border-border/45',
-          )}
-        >
-          {children}
-        </div>
-        {footer && (
-          <div className="border-t border-border/45 bg-muted/25 px-5 py-3">{footer}</div>
-        )}
+        <div className="divide-y divide-border">{children}</div>
+        {footer && <div className="border-t border-border px-1 py-3">{footer}</div>}
       </section>
     </SectionMatchContext.Provider>
   );
@@ -167,7 +133,7 @@ export function SettingRow({
       <Label htmlFor={htmlFor} className="text-xs font-medium text-foreground">
         {label}
       </Label>
-      {hint && <div className="mt-0.5 text-2xs leading-4 text-muted-foreground">{hint}</div>}
+      {hint && <div className="mt-0.5 text-xs leading-4 text-muted-foreground">{hint}</div>}
     </div>
   );
 
@@ -175,16 +141,13 @@ export function SettingRow({
     <div
       data-setting-row
       className={cn(
-        'px-5 py-3.5',
+        'px-1 py-3',
         wide
-          ? 'flex flex-col gap-2.5'
+          ? 'flex flex-col gap-2'
           : 'flex flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-6',
       )}
     >
-      {/*
-       * 宽行（多行控件）把操作放到标题行右侧：否则它会掉到控件下方，
-       * 和「实际发送」这类说明并排，看起来像给说明配了个按钮。
-       */}
+      {/* 宽行（多行控件）把操作放到标题行右侧，否则它会掉到控件下方 */}
       {wide ? (
         <div className="flex items-start justify-between gap-3">
           {heading}
@@ -239,15 +202,12 @@ export function ToggleRow({
 
   // 整行可点：label 通过 htmlFor 关联到开关按钮，命中区不再只有 32×18 的小轨道
   return (
-    <div
-      data-setting-row
-      className={cn('flex items-start gap-4 px-5 py-3.5', nested && 'pl-10')}
-    >
+    <div data-setting-row className={cn('flex items-start gap-4 px-1 py-3', nested && 'pl-7')}>
       <div className="min-w-0 flex-1">
         <Label htmlFor={id} className="text-xs font-medium text-foreground">
           {label}
         </Label>
-        {hint && <div className="mt-0.5 text-2xs leading-4 text-muted-foreground">{hint}</div>}
+        {hint && <div className="mt-0.5 text-xs leading-4 text-muted-foreground">{hint}</div>}
       </div>
       <Switch
         id={id}
@@ -284,7 +244,7 @@ export function InlineAction({
       disabled={disabled}
       onClick={onClick}
       title={title}
-      className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-2xs whitespace-nowrap text-accent transition-colors hover:bg-accent-muted disabled:pointer-events-none disabled:opacity-40"
+      className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-xs whitespace-nowrap text-accent hover:bg-accent-muted disabled:pointer-events-none disabled:opacity-40"
     >
       {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Icon className="h-3 w-3" />}
       {children}

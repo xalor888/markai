@@ -18,13 +18,16 @@
  *  · 删除永远只是"提议"——真正的删除要用户在扩展里确认。
  */
 import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
+const SELF_PATH = fileURLToPath(import.meta.url);
+const HERE = dirname(SELF_PATH);
+const CLI_PATH = join(HERE, 'markai.mjs');
 const PKG = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
 
 /** 与 src/lib/features/external.ts 保持一致的默认端口 */
@@ -43,6 +46,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
   console.log(`MarkAI 本机桥 v${PKG.version}
 
   node tools/markai-bridge.mjs --token <TOKEN> [--port ${DEFAULT_PORT}]
+  node tools/markai-bridge.mjs --ensure --token <TOKEN> [--port ${DEFAULT_PORT}]  # 后台常驻并等待就绪（幂等）
   node tools/markai-bridge.mjs --print-mcp-config --token <TOKEN>
 
   HTTP（回环，需要 Bearer token）
@@ -79,10 +83,96 @@ if (argv.includes('--print-mcp-config')) {
 
 const TOKEN = flag('--token') || process.env.MARKAI_TOKEN || '';
 const PORT = Number(flag('--port', String(DEFAULT_PORT)));
+const ENSURE_MODE = argv.includes('--ensure');
+const BACKGROUND_MODE = argv.includes('--background');
 if (!TOKEN || TOKEN.length < 24) {
   console.error('缺少 token（至少 24 字符）。请在 MarkAI 设置 → 对外接口 里生成，然后：');
   console.error('  node tools/markai-bridge.mjs --token <TOKEN>');
   process.exit(2);
+}
+
+/**
+ * `--ensure`：幂等后台拉起并确认就绪。
+ *
+ * 给 AI Agent 的一键命令使用：如果 127.0.0.1:<PORT> 上已经跑着同 token 的桥，
+ * 直接返回 0；如果未启动，则以 detached 子进程后台常驻并轮询 /health 直到可用。
+ * 安全边界完全不变：只绑 127.0.0.1、必须携带 >=24 字符 Bearer token。
+ */
+async function probeHealth(port, timeoutMs = 800) {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body?.ok ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+async function probeTokenMatch(port, token, timeoutMs = 800) {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const res = await fetch(`http://127.0.0.1:${port}/v1/tools`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    return res.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+if (ENSURE_MODE) {
+  const existing = await probeHealth(PORT);
+  if (existing) {
+    const matched = await probeTokenMatch(PORT, TOKEN);
+    if (matched) {
+      console.log(
+        JSON.stringify({
+          ok: true,
+          status: 'already_running',
+          url: `http://127.0.0.1:${PORT}`,
+          bridgePath: SELF_PATH,
+        }),
+      );
+      process.exit(0);
+    }
+    console.error(
+      `端口 127.0.0.1:${PORT} 已有服务在运行，但 token 不匹配（可能是旧 token 的桥）。请停止旧桥进程或更换端口后重试。`,
+    );
+    process.exit(1);
+  }
+
+  const child = spawn(
+    process.execPath,
+    [SELF_PATH, '--token', TOKEN, '--port', String(PORT), '--background'],
+    { detached: true, stdio: 'ignore' },
+  );
+  child.unref();
+
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    if (await probeHealth(PORT, 500)) {
+      console.log(
+        JSON.stringify({
+          ok: true,
+          status: 'started',
+          pid: child.pid,
+          url: `http://127.0.0.1:${PORT}`,
+          bridgePath: SELF_PATH,
+        }),
+      );
+      process.exit(0);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  console.error(`MarkAI 桥在 5 秒内未能监听 http://127.0.0.1:${PORT}，请检查端口占用。`);
+  process.exit(1);
 }
 
 /** 工具清单：与扩展共享同一份定义，但桥不需要知道实现细节 */
@@ -148,14 +238,23 @@ function authOk(header) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function json(res, status, body) {
+function json(res, status, body, extraHeaders = {}) {
   const text = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(text),
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(text);
+}
+
+/** 仅向已鉴权调用方暴露真实运行时脚本路径（/health 不暴露，避免未鉴权信息泄露） */
+function runtimePathHeaders() {
+  return {
+    'X-MarkAI-Bridge-Path': SELF_PATH,
+    'X-MarkAI-Cli-Path': CLI_PATH,
+  };
 }
 
 async function readBody(req, limit = 512 * 1024) {
@@ -182,24 +281,29 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && url.pathname === '/v1/tools') {
-    return json(res, 200, {
-      ok: true,
-      tools: TOOLS.map(([name, description, readOnly]) => ({ name, description, readOnly })),
-    });
+    return json(
+      res,
+      200,
+      {
+        ok: true,
+        tools: TOOLS.map(([name, description, readOnly]) => ({ name, description, readOnly })),
+      },
+      runtimePathHeaders(),
+    );
   }
 
   // 扩展的长轮询：有活立刻给，没活挂 25s 后 204
   if (req.method === 'GET' && url.pathname === '/next') {
     const immediate = takeNext();
-    if (immediate) return json(res, 200, immediate);
+    if (immediate) return json(res, 200, immediate, runtimePathHeaders());
     let done = false;
     const finish = () => {
       if (done) return;
       done = true;
       const item = takeNext();
-      if (item) json(res, 200, item);
+      if (item) json(res, 200, item, runtimePathHeaders());
       else {
-        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        res.writeHead(204, { 'Cache-Control': 'no-store', ...runtimePathHeaders() });
         res.end();
       }
     };
@@ -303,17 +407,19 @@ async function handleMcp(msg) {
   }
 }
 
-const rl = createInterface({ input: process.stdin });
-rl.on('line', (line) => {
-  const text = line.trim();
-  if (!text) return;
-  try {
-    const msg = JSON.parse(text);
-    void handleMcp(msg);
-  } catch {
-    sendMcp({ jsonrpc: '2.0', id: null, error: { code: -32700, message: '不是合法 JSON' } });
-  }
-});
+if (!BACKGROUND_MODE) {
+  const rl = createInterface({ input: process.stdin });
+  rl.on('line', (line) => {
+    const text = line.trim();
+    if (!text) return;
+    try {
+      const msg = JSON.parse(text);
+      void handleMcp(msg);
+    } catch {
+      sendMcp({ jsonrpc: '2.0', id: null, error: { code: -32700, message: '不是合法 JSON' } });
+    }
+  });
+}
 
 function shutdown() {
   for (const [, entry] of pending) {

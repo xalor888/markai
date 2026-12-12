@@ -1,18 +1,22 @@
 /**
  * 设置页「对外接口」分区。
  *
- * 这里的每个控件都必须真的做事：
- *  · 开关写配置并让 background 重启轮询（不重启 = 显示已开但永远没请求）；
- *  · token 只在本机生成，可复制、可轮换（轮换会让旧 token 立刻失效）；
- *  · 写操作默认关闭，删除永远只是"提议"——界面上说清楚，不留暗示；
- *  · 审计日志可查可清，只记"谁在什么时候做了什么"。
+ * 首选入口是「复制给 AI 的提示词」：一键生成含真实路径、真实端口、真实 token、
+ * 11 个工具清单、安全边界、故障排查与 `stats` 只读自检的自然语言提示词，
+ * 粘贴给 Claude Code / Codex / Cursor 等任意能跑命令的 Agent 就能用。
+ *
+ * 原有 MCP / CLI / Skills 三种接入方式完整保留作为高级选项；
+ * 安全边界一条都不放宽：
+ *  · 只监听 127.0.0.1；
+ *  · token 只在本机生成，轮换后旧 token 立即失效；
+ *  · 写操作默认关闭，删除永远只是「提议」；
+ *  · 审计日志可查可清。
  */
-import { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Plug, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Copy, Plug, RefreshCw, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { SettingsSection, SettingRow, ToggleRow } from '@/components/options/setting-primitives';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
 import {
   EXTERNAL_API_DEFAULT,
   EXTERNAL_STORAGE_KEY,
@@ -20,6 +24,13 @@ import {
   type ExternalAuditEntry,
 } from '@/lib/features/external';
 import { MIN_TOKEN_LENGTH, generateToken, toolManifest } from '@/lib/external/protocol';
+import {
+  buildAgentPrompt,
+  detectUiLanguage,
+  redactPromptToken,
+  resolveRuntimePaths,
+  type PromptLang,
+} from '@/lib/external/prompt';
 import {
   appendAudit,
   clearAudit,
@@ -40,12 +51,18 @@ function fmtTime(at: number): string {
 export function ExternalSettingsSection() {
   const [config, setConfig] = useState<ExternalApiConfig>(EXTERNAL_API_DEFAULT);
   const [audit, setAudit] = useState<ExternalAuditEntry[]>([]);
-  const [copied, setCopied] = useState<'token' | 'config' | 'mcp' | 'cli' | 'skill' | null>(null);
+  const [copied, setCopied] = useState<'prompt' | 'token' | 'config' | 'mcp' | 'cli' | 'skill' | null>(null);
+  const [promptLang, setPromptLang] = useState<PromptLang>(() => detectUiLanguage());
+  const [showPreview, setShowPreview] = useState(false);
+  const [bridgePathDraft, setBridgePathDraft] = useState('');
   const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(async () => {
     const [c, a] = await Promise.all([readExternalConfig(), readAudit()]);
-    if (c) setConfig(c);
+    if (c) {
+      setConfig(c);
+      setBridgePathDraft(c.bridgePath ?? '');
+    }
     setAudit(a);
     setLoaded(true);
   }, []);
@@ -67,7 +84,7 @@ export function ExternalSettingsSection() {
     }
   }, [refresh]);
 
-  const save = async (patch: Partial<ExternalApiConfig>) => {
+  const save = async (patch: Partial<ExternalApiConfig>): Promise<ExternalApiConfig> => {
     const next = { ...config, ...patch };
     setConfig(next);
     try {
@@ -78,6 +95,7 @@ export function ExternalSettingsSection() {
         variant: 'destructive',
       });
     }
+    return next;
   };
 
   const rotateToken = async () => {
@@ -85,7 +103,7 @@ export function ExternalSettingsSection() {
       const token = generateToken();
       await save({ token, enabled: config.enabled });
       pushToast('已生成新 token', {
-        description: '旧 token 立即失效，请把新 token 填进本机桥的 --token。',
+        description: '旧 token 立即失效，请重新复制给 AI 的提示词并重启桥。',
         variant: 'success',
       });
     } catch (e) {
@@ -96,11 +114,66 @@ export function ExternalSettingsSection() {
     }
   };
 
+  const tokenReady = config.token.length >= MIN_TOKEN_LENGTH;
+  const resolvedPaths = useMemo(
+    () => resolveRuntimePaths(config, bridgePathDraft.trim() ? { bridgePath: bridgePathDraft.trim() } : undefined),
+    [config, bridgePathDraft],
+  );
+
+  /**
+   * 一键「复制给 AI 的提示词」：
+   * 若尚未生成 token 或尚未启用对外接口，自动生成本机 token 并启用只读接口
+   *（绝不自动开启写操作），再将含真实路径/端口/token 的完整提示词写入剪贴板。
+   */
+  const copyAgentPrompt = async () => {
+    try {
+      let current = config;
+      let autoEnabled = false;
+      const customPath = bridgePathDraft.trim();
+      const patch: Partial<ExternalApiConfig> = {};
+      if (current.token.length < MIN_TOKEN_LENGTH) {
+        patch.token = generateToken();
+      }
+      if (!current.enabled) {
+        patch.enabled = true;
+        autoEnabled = true;
+      }
+      if (customPath && customPath !== current.bridgePath) {
+        patch.bridgePath = customPath;
+      }
+      if (Object.keys(patch).length > 0) {
+        current = await save(patch);
+      }
+      const prompt = buildAgentPrompt({
+        config: current,
+        bridgePath: resolveRuntimePaths(current).bridgePath,
+        lang: promptLang,
+      });
+      await navigator.clipboard.writeText(prompt);
+      setCopied('prompt');
+      window.setTimeout(() => setCopied(null), 2_000);
+      pushToast(
+        autoEnabled ? '已启用对外接口并复制 AI 提示词' : '已复制给 AI 的提示词',
+        {
+          description: current.allowWrites
+            ? '直接粘贴给 Claude Code / Codex / Cursor 即可使用（删除仍需你在界面确认）。'
+            : '直接粘贴给任意 AI Agent 即可使用（当前只读模式，如需修改书签请再开启「允许写操作」）。',
+          variant: 'success',
+        },
+      );
+    } catch (e) {
+      pushToast('复制提示词失败', {
+        description: e instanceof Error ? e.message : '浏览器拒绝了剪贴板访问，请展开预览后手动复制。',
+        variant: 'destructive',
+      });
+    }
+  };
+
   const copy = async (kind: 'token' | 'config') => {
     const text =
       kind === 'token'
         ? config.token
-        : `node tools/markai-bridge.mjs --token ${config.token || '<TOKEN>'} --port ${config.port}`;
+        : `node ${resolvedPaths.bridgePath} --ensure --token ${config.token} --port ${config.port}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(kind);
@@ -111,14 +184,13 @@ export function ExternalSettingsSection() {
   };
 
   /*
-   * 三种接入方式的命令各复制各的：MCP 客户端要 JSON 配置，CLI 用户要一条 export，
-   * Skill 要的是安装脚本。合成一条"万能命令"只会让每种人都要自己再删一半。
+   * 保留原有三种高级接入方式的命令复制：MCP / CLI / Skills。
    */
   const copyCommand = async (kind: 'mcp' | 'cli' | 'skill') => {
-    const token = config.token || '<TOKEN>';
+    const token = config.token;
     const text =
       kind === 'mcp'
-        ? `node tools/markai-bridge.mjs --print-mcp-config --token ${token} --port ${config.port}`
+        ? `node ${resolvedPaths.bridgePath} --print-mcp-config --token ${token} --port ${config.port}`
         : kind === 'cli'
           ? `export MARKAI_TOKEN=${token}`
           : 'node tools/install-skill.mjs';
@@ -131,7 +203,20 @@ export function ExternalSettingsSection() {
     }
   };
 
-  const tokenReady = config.token.length >= MIN_TOKEN_LENGTH;
+  const previewText = useMemo(() => {
+    if (!tokenReady) return '';
+    try {
+      const full = buildAgentPrompt({
+        config,
+        bridgePath: resolvedPaths.bridgePath,
+        lang: promptLang,
+      });
+      return redactPromptToken(full, config.token);
+    } catch {
+      return '';
+    }
+  }, [config, resolvedPaths.bridgePath, promptLang, tokenReady]);
+
   const tools = toolManifest();
 
   return (
@@ -139,8 +224,8 @@ export function ExternalSettingsSection() {
       id="external"
       icon={Plug}
       title="对外接口"
-      description="让外部 Agent 通过 MCP、CLI 或 Skills 读取和整理书签。只监听本机，删除需要你确认。"
-      keywords="MCP CLI 接口 外部 agent 集成 external api 桥 bridge token"
+      description="点一下复制提示词，粘贴给 Claude Code / Codex / Cursor 等任意 AI Agent 就能操作书签。只监听本机，删除需你确认。"
+      keywords="提示词 prompt MCP CLI 接口 外部 agent 集成 external api 桥 bridge token"
       badge={
         <span className={cn('text-2xs', config.enabled && tokenReady ? 'text-accent' : 'text-muted-foreground')}>
           {config.enabled && tokenReady ? '已启用' : '未启用'}
@@ -164,6 +249,91 @@ export function ExternalSettingsSection() {
         </div>
       }
     >
+      <SettingRow
+        label="一键接入任意 AI Agent（推荐）"
+        keywords="复制 给 AI 的提示词 一键 粘贴 Claude Code Codex Cursor prompt"
+        wide
+        hint="包含真实启动命令（自动后台常驻）、全部 11 个工具清单、安全边界、故障排查与 stats 只读自检。未开启接口时点击会自动生成本机 token 并启用只读模式。"
+      >
+        <div className="w-full space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              disabled={!loaded}
+              onClick={() => void copyAgentPrompt()}
+              data-testid="external-copy-prompt"
+              aria-label="复制给 AI 的提示词"
+            >
+              {copied === 'prompt' ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {copied === 'prompt' ? '已复制提示词' : '复制给 AI 的提示词'}
+            </Button>
+
+            <div
+              className="inline-flex items-center rounded-md border border-border bg-muted/30 p-0.5 text-2xs"
+              role="group"
+              aria-label="提示词语言"
+            >
+              <button
+                type="button"
+                onClick={() => setPromptLang('zh')}
+                data-testid="external-prompt-lang-zh"
+                className={cn(
+                  'rounded px-2 py-0.5 transition-colors',
+                  promptLang === 'zh'
+                    ? 'bg-card font-medium text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                中文
+              </button>
+              <button
+                type="button"
+                onClick={() => setPromptLang('en')}
+                data-testid="external-prompt-lang-en"
+                className={cn(
+                  'rounded px-2 py-0.5 transition-colors',
+                  promptLang === 'en'
+                    ? 'bg-card font-medium text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                English
+              </button>
+            </div>
+
+            {tokenReady && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setShowPreview((v) => !v)}
+                data-testid="external-toggle-preview"
+              >
+                {showPreview ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                {showPreview ? '收起预览' : '预览内容'}
+              </Button>
+            )}
+          </div>
+
+          {showPreview && previewText && (
+            <div className="space-y-1">
+              <pre
+                className="max-h-56 overflow-auto rounded-md border border-border bg-muted/40 p-2.5 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-muted-foreground"
+                data-testid="external-prompt-preview"
+              >
+                {previewText}
+              </pre>
+              <p className="text-2xs text-muted-foreground">
+                预览中已对 token 脱敏；点上方按钮复制时会自动填入完整真实 token。
+              </p>
+            </div>
+          )}
+        </div>
+      </SettingRow>
+
       <ToggleRow
         label="启用对外接口"
         keywords="启用 开关 mcp cli"
@@ -184,10 +354,19 @@ export function ExternalSettingsSection() {
         }
       />
 
+      <ToggleRow
+        label="允许写操作"
+        keywords="写 权限 create move rename"
+        checked={config.allowWrites}
+        onCheckedChange={(v) => void save({ allowWrites: v })}
+        hint="允许新建、移动、重命名、改 URL。删除永远只提交提议，仍需你在界面确认。"
+        nested
+      />
+
       <SettingRow
         label="本机端口"
         keywords="端口 port 8787"
-        hint="本机桥的端口。修改后需重启桥，并使用相同的 --port。"
+        hint="本机桥的端口。修改后需重新复制提示词或重启桥，并使用相同的 --port。"
       >
         <Input
           type="number"
@@ -205,13 +384,35 @@ export function ExternalSettingsSection() {
       </SettingRow>
 
       <SettingRow
+        label="本机桥脚本路径"
+        keywords="路径 path markai-bridge.mjs 脚本"
+        wide
+        hint="默认自动读取本机真实路径（连接过桥后也会自动同步）；若仓库移到了别处可在此修改，生成的提示词会直接填入这里的值。"
+      >
+        <Input
+          value={bridgePathDraft}
+          placeholder={resolvedPaths.bridgePath}
+          onChange={(e) => setBridgePathDraft(e.target.value)}
+          onBlur={() => {
+            const trimmed = bridgePathDraft.trim();
+            if (trimmed !== (config.bridgePath ?? '')) {
+              void save({ bridgePath: trimmed || undefined });
+            }
+          }}
+          className="font-mono text-2xs"
+          aria-label="本机桥脚本路径"
+          data-testid="external-bridge-path"
+        />
+      </SettingRow>
+
+      <SettingRow
         label="访问 token"
         keywords="token 密钥 授权"
         wide
         hint={
           tokenReady
-            ? '外部调用需带 Authorization: Bearer <token>。轮换后旧 token 立即失效。'
-            : '尚未生成 token，请先生成再启用。'
+            ? '外部调用需带 Authorization: Bearer 凭证。轮换后旧 token 立即失效。'
+            : '尚未生成 token，点「复制给 AI 的提示词」或下方「生成」即可创建。'
         }
       >
         <div className="flex w-full items-center gap-1.5">
@@ -244,29 +445,21 @@ export function ExternalSettingsSection() {
         </div>
       </SettingRow>
 
-      <ToggleRow
-        label="允许写操作"
-        keywords="写 权限 create move rename"
-        checked={config.allowWrites}
-        onCheckedChange={(v) => void save({ allowWrites: v })}
-        hint="允许新建、移动、重命名。删除只能提交提议，仍需你在界面确认。"
-        nested
-      />
-
       <SettingRow
-        label="启动桥"
-        keywords="启动 命令 bridge node mcp 配置"
+        label="其他接入方式（MCP / CLI / Skills）"
+        keywords="启动 命令 bridge node mcp cli skill 配置 高级"
         wide
-        hint="在项目目录运行。MCP 客户端使用同一命令（stdio）。"
+        hint="保留传统接入方式；大多数场景直接用上方「复制给 AI 的提示词」即可，无需手工配置。"
       >
         <div className="w-full space-y-1.5">
           <div className="flex items-center gap-1.5">
             <code className="min-w-0 flex-1 truncate rounded-sm border border-border bg-muted/40 px-2 py-1.5 font-mono text-2xs text-muted-foreground">
-              node tools/markai-bridge.mjs --token {config.token ? '••••' : '<TOKEN>'} --port {config.port}
+              node {resolvedPaths.bridgePath} --ensure --token {tokenReady ? '••••' : '（需先生成）'} --port {config.port}
             </code>
             <Button
               size="icon-sm"
               variant="outline"
+              disabled={!tokenReady}
               onClick={() => void copy('config')}
               aria-label="复制启动命令"
               data-testid="external-copy-command"
@@ -285,10 +478,11 @@ export function ExternalSettingsSection() {
               <button
                 key={kind}
                 type="button"
+                disabled={kind !== 'skill' && !tokenReady}
                 onClick={() => void copyCommand(kind)}
                 aria-label={`复制 ${label} 接入命令`}
                 data-testid={`external-copy-${kind}`}
-                className="flex min-w-0 items-center gap-1.5 rounded-sm border border-border bg-muted/30 px-2 py-1.5 text-left transition-colors hover:bg-muted"
+                className="flex min-w-0 items-center gap-1.5 rounded-sm border border-border bg-muted/30 px-2 py-1.5 text-left transition-colors hover:bg-muted disabled:opacity-40"
               >
                 <span className="shrink-0 text-2xs font-medium">{label}</span>
                 <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">{preview}</code>
@@ -301,7 +495,7 @@ export function ExternalSettingsSection() {
             ))}
           </div>
           <p className="text-2xs leading-4 text-muted-foreground">
-            Skill 安装后，外部 Agent 通过 <code className="font-mono">tools/markai.mjs</code> 操作书签，删除需你确认。
+            三种传统方式与一键提示词共用同一套 token、127.0.0.1 回环桥、审计日志与删除确认闸门。
           </p>
         </div>
       </SettingRow>
@@ -310,7 +504,7 @@ export function ExternalSettingsSection() {
         label="可调用的工具"
         keywords="工具 tools 列表 只读"
         wide
-        hint={`${tools.filter((t) => t.readOnly).length} 个只读，${tools.filter((t) => !t.readOnly).length} 个写操作。`}
+        hint={`${tools.filter((t) => t.readOnly).length} 个只读，${tools.filter((t) => !t.readOnly).length} 个写操作（其中 propose_deletions 只提议不直删）。`}
       >
         <div className="flex w-full flex-wrap gap-1">
           {tools.map((t) => (

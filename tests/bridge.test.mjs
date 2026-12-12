@@ -227,6 +227,68 @@ try {
     });
   }
 
+  console.log('\n[B4] --ensure 后台常驻与运行时路径响应头');
+  {
+    const runEnsure = (args) =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, [BRIDGE, '--ensure', ...args], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (d) => (stdout += String(d)));
+        child.stderr.on('data', (d) => (stderr += String(d)));
+        child.on('exit', (code) => resolve({ code, stdout, stderr }));
+      });
+
+    await ok('已鉴权接口返回真实桥/CLI 路径头，未鉴权 /health 不暴露路径', async () => {
+      const h = await fetch(`${BASE}/health`);
+      assert.equal(h.headers.get('x-markai-bridge-path'), null);
+      const t = await fetch(`${BASE}/v1/tools`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+      assert.equal(t.headers.get('x-markai-bridge-path'), BRIDGE);
+      assert.equal(t.headers.get('x-markai-cli-path'), join(HERE, '..', 'tools', 'markai.mjs'));
+    });
+
+    await ok('--ensure 对同 token 已运行的桥幂等返回 already_running', async () => {
+      const r = await runEnsure(['--token', TOKEN, '--port', String(PORT)]);
+      assert.equal(r.code, 0, r.stderr);
+      const info = JSON.parse(r.stdout.trim());
+      assert.equal(info.status, 'already_running');
+      assert.equal(info.bridgePath, BRIDGE);
+    });
+
+    await ok('--ensure 对端口上不同 token 的旧桥拒绝并非零退出', async () => {
+      const r = await runEnsure(['--token', 'd'.repeat(48), '--port', String(PORT)]);
+      assert.equal(r.code, 1);
+      assert.match(r.stderr, /token 不匹配/);
+    });
+
+    await ok('--ensure 在空闲端口后台拉起桥并等待 /health 就绪', async () => {
+      const bgPort = 8798;
+      let bgPid = 0;
+      try {
+        const r = await runEnsure(['--token', TOKEN, '--port', String(bgPort)]);
+        assert.equal(r.code, 0, r.stderr);
+        const info = JSON.parse(r.stdout.trim());
+        assert.equal(info.status, 'started');
+        bgPid = Number(info.pid);
+        assert.ok(bgPid > 0);
+        const health = await fetch(`http://127.0.0.1:${bgPort}/health`);
+        assert.equal(health.status, 200);
+        const body = await health.json();
+        assert.equal(body.ok, true);
+      } finally {
+        if (bgPid > 0) {
+          try {
+            process.kill(bgPid, 'SIGTERM');
+          } catch {
+            // 已退出则忽略
+          }
+        }
+      }
+    });
+  }
+
   console.log(`\n✓ bridge：${passed} 项全部通过`);
 } finally {
   bridge.child.kill('SIGTERM');

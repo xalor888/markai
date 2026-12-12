@@ -82,11 +82,15 @@ export async function readExternalConfig(): Promise<ExternalApiConfig | null> {
     const data = await chrome.storage.local.get(EXTERNAL_STORAGE_KEY);
     const raw = data[EXTERNAL_STORAGE_KEY] as Partial<ExternalApiConfig> | undefined;
     if (!raw) return null;
+    const bridgePath = typeof raw.bridgePath === 'string' && raw.bridgePath.trim()
+      ? raw.bridgePath.trim()
+      : undefined;
     return {
       enabled: raw.enabled === true,
       port: typeof raw.port === 'number' && raw.port > 0 && raw.port < 65536 ? raw.port : 8787,
       token: typeof raw.token === 'string' ? raw.token : '',
       allowWrites: raw.allowWrites === true,
+      ...(bridgePath ? { bridgePath } : {}),
     };
   } catch {
     return null;
@@ -260,6 +264,17 @@ export function startExternalRuntime(config: ExternalApiConfig): void {
 
   const base = `http://127.0.0.1:${config.port}`;
   let backoff = 800;
+  let knownBridgePath = config.bridgePath ?? '';
+
+  const maybeSaveBridgePath = (res: Response) => {
+    const detected = res.headers?.get?.('x-markai-bridge-path')?.trim();
+    if (!detected || detected === knownBridgePath) return;
+    knownBridgePath = detected;
+    void readExternalConfig().then((latest) => {
+      if (!latest || latest.bridgePath === detected) return;
+      return writeExternalConfig({ ...latest, bridgePath: detected });
+    }).catch(() => {});
+  };
 
   const loop = async () => {
     while (!stopped) {
@@ -274,6 +289,7 @@ export function startExternalRuntime(config: ExternalApiConfig): void {
         clearTimeout(hold);
         if (res.status === 204) {
           // 没有活干：正常的长轮询超时
+          maybeSaveBridgePath(res);
           state.bridgeOnline = true;
           state.lastError = null;
           state.lastPollAt = Date.now();
@@ -288,6 +304,7 @@ export function startExternalRuntime(config: ExternalApiConfig): void {
           continue;
         }
         if (!res.ok) throw new Error(`桥返回 HTTP ${res.status}`);
+        maybeSaveBridgePath(res);
         const payload = (await res.json()) as unknown;
         state.bridgeOnline = true;
         state.lastError = null;

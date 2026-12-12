@@ -23,7 +23,7 @@ function initTitleTracking(): () => void {
   const update = () => {
     const s = useBookmarkStore.getState();
     const title = s.selectedFolderId ? resolveTitlePath(s.roots, s.selectedFolderId) : '';
-    document.title = title ? `MarkAI · ${title}` : 'MarkAI 智能书签管家';
+    document.title = title ? `MarkAI · ${title}` : 'MarkAI 书签管理';
   };
   update();
   const unsub = useBookmarkStore.subscribe((next, prev) => {

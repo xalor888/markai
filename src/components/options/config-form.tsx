@@ -465,7 +465,7 @@ export function ConfigForm() {
     return (
       <div className="space-y-3" aria-busy="true">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="h-32 animate-pulse rounded-xl border border-border bg-card" />
+          <div key={i} className="mk-surface-card h-32" />
         ))}
         <p className="text-center text-2xs text-muted-foreground">正在读取设置…</p>
       </div>
@@ -635,13 +635,13 @@ export function ConfigForm() {
   return (
     <div className="space-y-5">
       {needsSetup && !settingsQuery && (
-        <div className="rounded-lg border border-accent/25 bg-accent-muted/50 p-4">
+        <div className="mk-surface-accent p-4">
           <div className="flex items-start gap-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.35)]">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-accent text-accent-foreground">
               <Sparkles className="h-3.5 w-3.5" />
             </span>
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-foreground">三步开始用</p>
+              <p className="text-xs font-semibold text-foreground">首次配置</p>
               <ol className="mt-1.5 space-y-1 text-2xs leading-4 text-muted-foreground">
                 {[
                   '选服务商：国内网络可用 DeepSeek 或 Moonshot Kimi；本地可用 Ollama',
@@ -1228,7 +1228,7 @@ export function ConfigForm() {
             keywords="删除 确认 delete confirm 危险"
             hint={
               config.deleteMode === 'auto'
-                ? '⚠ 删除提议与「删除全部」将立即执行，不再经过界面确认。'
+                ? '删除提议与「删除全部」将直接执行，不再经界面确认。'
                 : 'Agent 只提交删除提议，你确认后才删除。'
             }
           >

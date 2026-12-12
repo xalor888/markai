@@ -1125,7 +1125,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               aria-pressed={overview}
               aria-label="书签概览"
               onClick={() => setOverview(true)}
-              title="书签概览：库的状态与管家建议"
+              title="书签概览：数量统计与待处理项"
               className={cn(
                 'flex h-7 items-center gap-1 rounded-md text-2xs transition-colors',
                 compact ? 'px-1 min-[320px]:px-1.5' : 'px-2',
@@ -1537,7 +1537,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
                   </Button>
                 </div>
                 <p className="mt-1 text-2xs leading-4 text-muted-foreground/70">
-                  或按 Ctrl+D 把当前页面收藏进来；右键文件夹可在树中新建子文件夹，或让 MarkAI 帮你整理。
+                  按 Ctrl+D 收藏当前页面；右键文件夹可新建子文件夹，或让 MarkAI 整理。
                 </p>
               </>
             )}

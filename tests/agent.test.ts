@@ -17917,7 +17917,7 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
     const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
     const src = readFileSync(resolve(srcDir, 'components/chat/chat-panel.tsx'), 'utf8');
     assert.match(src, /data-testid="habit-candidate"/, '缺少稳定锚点');
-    assert.match(src, /要我记住这句话吗/, '必须先问，不能悄悄写进记忆');
+    assert.match(src, /写入长期记忆？/, '必须先问，不能悄悄写进记忆');
     assert.match(src, /onDeclineHabit\(habit\.text\)/, '"不用"必须真的写入拒绝列表');
   });
 
@@ -18117,100 +18117,58 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
     assert.match(tree, /className="truncate"/, '标题必须 truncate，否则长标题会把行撑成横向长条');
   });
 
-  // ── T29: 书签精灵（弹簧内核 / 心情裁决 / 造型不变量） ──
+  // ── T29: 书签精灵（状态机 / 表情表 / 几何与轻量渲染约束） ──
   console.log('\n[pet] 书签精灵');
 
   {
-    const { Spring, createTicker, stepAll } = await import('../src/lib/pet/motion');
     const { EXPRESSIONS, PetDirector, expressionOf, resolvePetState } = await import('../src/lib/pet/mood');
+    const { PET_BODY_PATH, PET_MOUTHS, PET_PALETTES, closedEyeArc } = await import('../src/lib/pet/geometry');
     const { pickPokeLine } = await import('../src/lib/pet/lines');
+    const { renderPetSvg, renderPetSheet } = await import('../src/lib/pet/sheet');
 
-    ok('弹簧：给目标就能收敛到目标，并且判稳后停止', () => {
-      const s = new Spring(0, { stiffness: 120, dampingRatio: 0.8 }).to(1);
-      let frames = 0;
-      while (s.step(1 / 60) && frames < 600) frames += 1;
-      assert.ok(frames > 0 && frames < 90, `收敛用了 ${frames} 帧（应在 1 帧~1.5 秒之间）`);
-      assert.ok(Math.abs(s.value - 1) < 1e-3, `收敛值 ${s.value} 应贴近 1`);
-      assert.equal(s.settled, true);
-      // 判稳之后再 step 必须返回 false：否则调用方会永远续帧（空闲常驻就是灾难）
-      assert.equal(s.step(1 / 60), false, '判稳后不得再返回"还在动"');
-    });
-
-    ok('弹簧：欠阻尼真的会过冲（不是换了条名字的缓动曲线）', () => {
-      const s = new Spring(0, { stiffness: 200, dampingRatio: 0.4 }).to(1);
-      let peak = 0;
-      for (let i = 0; i < 200; i += 1) {
-        s.step(1 / 60);
-        peak = Math.max(peak, s.value);
+    ok('几何：内联 SVG 身体路径闭合，且所有嘴形均已定义', () => {
+      assert.match(PET_BODY_PATH, /^M /);
+      assert.match(PET_BODY_PATH, /Z$/);
+      assert.match(closedEyeArc(36, 45), /^M /);
+      for (const expr of Object.values(EXPRESSIONS)) {
+        assert.ok(PET_MOUTHS[expr.mouth], `缺少嘴形路径：${expr.mouth}`);
       }
-      assert.ok(peak > 1.02, `峰值 ${peak} 应超过目标（欠阻尼才有"弹"的手感）`);
-      assert.equal(s.settled, true);
     });
 
-    ok('弹簧：临界阻尼不过冲（眼珠跟随用它，过冲会像抽搐）', () => {
-      const s = new Spring(0, { stiffness: 90, dampingRatio: 1 }).to(1);
-      let peak = 0;
-      for (let i = 0; i < 240; i += 1) {
-        s.step(1 / 60);
-        peak = Math.max(peak, s.value);
+    ok('配色：深浅两套主题各自完整，自动适配背景', () => {
+      assert.notEqual(PET_PALETTES.light.bodyTop, PET_PALETTES.dark.bodyTop);
+      assert.notEqual(PET_PALETTES.light.fx, PET_PALETTES.dark.fx);
+      assert.notEqual(PET_PALETTES.light.shadow, PET_PALETTES.dark.shadow);
+    });
+
+    ok('静态渲染器：与实时组件共享几何，输出完整内联 SVG 且不含外链图片', () => {
+      const svg = renderPetSvg('working', 56, PET_PALETTES.dark);
+      assert.match(svg, /^<svg /);
+      assert.match(svg, /data-pet-state="working"/);
+      assert.doesNotMatch(svg, /<image\b|https?:\/\//i);
+    });
+
+    ok('总览图渲染器：包含所有真实状态', () => {
+      const html = renderPetSheet({ dark: true });
+      for (const state of Object.keys(EXPRESSIONS)) {
+        assert.ok(html.includes(`data-pet-state="${state}"`), `总览图缺少状态 ${state}`);
       }
-      assert.ok(peak <= 1 + 1e-6, `临界阻尼峰值 ${peak} 不该超过目标`);
     });
 
-    ok('弹簧：5 秒的超长 dt 不会发散 / 不会 NaN（切标签页回来）', () => {
-      const s = new Spring(0, { stiffness: 300, dampingRatio: 0.6 }).to(1);
-      s.step(5);
-      assert.ok(Number.isFinite(s.value) && Number.isFinite(s.velocity), '必须保持有限值');
-      assert.ok(Math.abs(s.value) < 5, `截断后不该被一次冲出去（value=${s.value}）`);
+    ok('无冗余物理引擎：已移除独立的弹簧模拟模块，静止状态零帧消耗', () => {
+      const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
+      const css = readFileSync(resolve(srcDir, 'assets/main.css'), 'utf8');
+      assert.doesNotMatch(css, /\.pet-breath-calm|\.pet-life-idle|\.pet-gaze-idle/, '待机不得挂无限循环动画');
     });
 
-    ok('弹簧组：全体判稳才返回 false，任一在动返回 true', () => {
-      const a = new Spring(0, { stiffness: 120 }).to(1);
-      const b = new Spring(1, { stiffness: 120 }); // 已在目标位
-      assert.equal(stepAll([a, b], 1 / 60), true, 'a 还在动');
-      a.snap(1);
-      assert.equal(stepAll([a, b], 1 / 60), false, '全体判稳');
+    ok('指针跟随：卸载时取消 rAF 监听，不泄漏事件与帧回调', () => {
+      const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
+      const avatar = readFileSync(resolve(srcDir, 'components/pet/pet-avatar.tsx'), 'utf8');
+      assert.ok(avatar.includes('cancelAnimationFrame(frame)'), '卸载必须取消未执行的 rAF');
+      assert.ok(avatar.includes("removeEventListener('pointermove'"), '卸载必须移除 pointermove 监听');
     });
 
-    ok('驱动器：onFrame 返回 false 时自动停表（不会泄漏 rAF）', () => {
-      // 替身必须真的实现 cancel：否则"停表"只是把标志位改了，测试却看不出来
-      const queued = new Map<number, (t: number) => void>();
-      let nextId = 1;
-      let cancels = 0;
-      let calls = 0;
-      const ticker = createTicker(
-        () => {
-          calls += 1;
-          return calls < 3;
-        },
-        (cb) => {
-          const id = nextId++;
-          queued.set(id, cb);
-          return id;
-        },
-        (id) => {
-          if (queued.delete(id)) cancels += 1;
-        },
-      );
-      ticker.start();
-      let t = 1000;
-      for (let i = 0; i < 8 && queued.size > 0; i += 1) {
-        const [id, cb] = [...queued.entries()][0]!;
-        queued.delete(id);
-        t += 16.6;
-        cb(t);
-      }
-      assert.equal(ticker.running, false, '第 3 帧返回 false 后必须已停表');
-      assert.equal(calls, 3);
-      assert.equal(queued.size, 0, '停表后不得还留着待执行的帧');
-      assert.ok(cancels >= 1, '停表要走 cancel（不是只把标志位改了）');
-      ticker.start();
-      assert.equal(ticker.running, true, '可以再次启动');
-      ticker.stop();
-      assert.equal(ticker.running, false);
-    });
-
-    // ── 心情裁决：优先级是一张表，不是一堆 if ──
+    // ── 状态裁决：优先级表（纯真实信号，无随机心情） ──
     const baseSignals = {
       phase: null as null | 'connecting' | 'thinking' | 'streaming' | 'tool' | 'retrying',
       pendingDeletions: 0,
@@ -18220,114 +18178,95 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
       focused: false,
       lastSuccessAt: 0,
       lastFailureAt: 0,
-      lastPrideAt: 0,
       lastActiveAt: 1_000_000,
     };
     const now = 1_000_500;
     const sig = (patch: Partial<typeof baseSignals>) => ({ ...baseSignals, ...patch });
 
-    ok('心情优先级：出错 > 得意/开心 > 干活 > 想 > 说 > 担心 > 在听 > 闲置', () => {
+    ok('状态优先级：出错 > 正在执行/思考/回复 > 刚完成 > 待确认删除 > 输入聚焦 > 休眠 > 待机', () => {
       const cases: Array<[string, ReturnType<typeof sig>, string]> = [
         ['chatError 压过一切', sig({ chatError: true, phase: 'tool', lastSuccessAt: now - 100 }), 'error'],
         ['loadError 也算出错', sig({ loadError: true }), 'error'],
-        ['刚被撸 → 得意', sig({ lastPrideAt: now - 100, lastSuccessAt: now - 100 }), 'proud'],
-        ['刚成功 → 开心', sig({ lastSuccessAt: now - 100 }), 'happy'],
-        ['跑工具 → 干活', sig({ phase: 'tool' }), 'working'],
-        ['等首字节/思考 → 想', sig({ phase: 'thinking' }), 'thinking'],
-        ['出字 → 说话', sig({ phase: 'streaming' }), 'talking'],
-        ['有待删 → 担心', sig({ pendingDeletions: 2 }), 'worried'],
-        ['弹着确认框 → 在听', sig({ awaitingUser: true }), 'listening'],
-        ['输入框聚焦 → 在听', sig({ focused: true }), 'listening'],
-        ['闲置 45s → 好奇', sig({ lastActiveAt: now - 46_000 }), 'curious'],
-        ['闲置 8min → 打盹', sig({ lastActiveAt: now - 9 * 60_000 }), 'sleeping'],
-        ['什么信号都没有 → 闲置', sig({}), 'idle'],
+        ['跑工具 → working', sig({ phase: 'tool' }), 'working'],
+        ['思考/连接 → thinking', sig({ phase: 'thinking' }), 'thinking'],
+        ['流式回复 → talking', sig({ phase: 'streaming' }), 'talking'],
+        ['刚成功 → happy', sig({ lastSuccessAt: now - 100 }), 'happy'],
+        ['有待删 → worried', sig({ pendingDeletions: 2 }), 'worried'],
+        ['确认框打开 → listening', sig({ awaitingUser: true }), 'listening'],
+        ['输入框聚焦 → listening', sig({ focused: true }), 'listening'],
+        ['闲置 8min → sleeping', sig({ lastActiveAt: now - 9 * 60_000 }), 'sleeping'],
+        ['无信号 → idle', sig({}), 'idle'],
       ];
       for (const [label, signals, expected] of cases) {
         assert.equal(resolvePetState(signals, now), expected, `${label} 应为 ${expected}`);
       }
     });
 
-    ok('奖励表情有驻留：庆祝期间普通信号打断不了，但"新任务"能打断', () => {
+    ok('完成态有短驻留：普通空闲信号不立刻打断，但新任务可立即打断', () => {
       const director = new PetDirector();
       const t0 = 5_000;
       assert.equal(director.update(sig({ lastSuccessAt: t0 }), t0), 'happy');
-      // 200ms 后：普通 idle 信号 —— 仍应保持 happy
       assert.equal(director.update(sig({ lastSuccessAt: t0, focused: false }), t0 + 200), 'happy');
-      // 用户又发了一条任务：必须立刻切到"干活/在想"
       assert.equal(director.update(sig({ lastSuccessAt: t0, phase: 'tool' }), t0 + 300), 'working');
     });
 
-    ok('忙碌族内部切换不重启驻留（工具链里 1 秒三次也不抖）', () => {
+    ok('活动态内部切换无延迟（thinking → working → talking 即时跟进）', () => {
       const director = new PetDirector();
       const t0 = 9_000;
-      // 注意：phase 的取值是 connecting/thinking/streaming/tool/retrying，
-      // "干活"对应 tool 相 —— 写成 'working' 会落进 default 分支（这条断言曾因此假通过）
       assert.equal(director.update(sig({ phase: 'thinking' }), t0), 'thinking');
       assert.equal(director.update(sig({ phase: 'tool' }), t0 + 150), 'working');
       assert.equal(director.update(sig({ phase: 'streaming' }), t0 + 260), 'talking');
     });
 
     // ── 表情表的不变量 ──
-    ok('十一种心情都有完整表情：开合/缩放/嘴形/特效字段齐全且在合理区间', () => {
-      const mouthIds = new Set(['smile', 'grin', 'flat', 'oh', 'wavy', 'frown', 'cat', 'sleep']);
-      const fxIds = new Set(['none', 'sparkle', 'sweat', 'zzz', 'question', 'ring', 'bang', 'dots']);
+    ok('所有真实状态都有完整表情：眼皮/瞳孔/嘴形/特效字段齐全且在合理区间', () => {
+      const mouthIds = new Set(['smile', 'grin', 'flat', 'wavy', 'frown', 'sleep']);
+      const fxIds = new Set(['none', 'sparkle', 'sweat', 'zzz', 'ring', 'bang', 'dots']);
       const states = Object.keys(EXPRESSIONS);
-      assert.ok(states.length >= 11, `心情应至少 11 种，实际 ${states.length}`);
+      assert.equal(states.length, 9, `精简后应为 9 种真实状态，实际 ${states.length}`);
       for (const key of states) {
         const e = EXPRESSIONS[key as keyof typeof EXPRESSIONS];
         assert.ok(e.aria.length > 0, `${key} 缺少读屏说明`);
-        assert.ok(e.lidOpen >= 0 && e.lidOpen <= 1.2, `${key}.lidOpen 越界：${e.lidOpen}`);
-        assert.ok(e.squash >= 0.9 && e.squash <= 1.08, `${key}.squash 越界：${e.squash}`);
-        assert.ok(e.stretch >= 0.9 && e.stretch <= 1.08, `${key}.stretch 越界：${e.stretch}`);
-        assert.ok(e.blush >= 0 && e.blush <= 1, `${key}.blush 越界`);
+        assert.ok(e.lidOpen >= 0 && e.lidOpen <= 1, `${key}.lidOpen 越界：${e.lidOpen}`);
+        assert.ok(e.pupilScale >= 0.7 && e.pupilScale <= 1.2, `${key}.pupilScale 越界：${e.pupilScale}`);
         assert.ok(mouthIds.has(e.mouth), `${key}.mouth 非法：${e.mouth}`);
         assert.ok(fxIds.has(e.fx), `${key}.fx 非法：${e.fx}`);
-        // 视线基准不能跑到眼睛外面（瞳孔位移过大看起来像斜视）
         assert.ok(Math.abs(e.gazeX) <= 3 && Math.abs(e.gazeY) <= 3, `${key}.gaze 越界：${e.gazeX}/${e.gazeY}`);
         assert.ok(e.browAlpha >= 0 && e.browAlpha <= 1, `${key}.browAlpha 越界`);
-        assert.ok(e.blinkPeriod.endsWith('s'), `${key}.blinkPeriod 必须是 CSS 时间值：${e.blinkPeriod}`);
       }
-      // 未知心情必须回落而不是抛错（渲染侧不能因为表缺项白屏）
       assert.equal(expressionOf('nope' as keyof typeof EXPRESSIONS), EXPRESSIONS.idle);
     });
 
-    ok('眉毛的语义表是对的：担心=眉头抬起、出错=眉头下压（这两个最容易画反）', () => {
+    ok('眉毛语义正确：担心=眉头抬起、出错与专注=眉头下压、待机不皱眉', () => {
       assert.ok(EXPRESSIONS.worried.browTilt < 0, `worried.browTilt 应为负（眉头抬起），实际 ${EXPRESSIONS.worried.browTilt}`);
-      assert.ok(EXPRESSIONS.curious.browTilt < 0, 'curious 也应眉头抬起');
       assert.ok(EXPRESSIONS.error.browTilt > 0, 'error 应眉头下压');
       assert.ok(EXPRESSIONS.working.browTilt > 0, 'working（专注）应眉头下压');
-      // 平静状态眉毛几乎不可见：它只用来区分情绪，不该常驻
-      assert.ok(EXPRESSIONS.idle.browAlpha <= 0.2, `idle.browAlpha=${EXPRESSIONS.idle.browAlpha} 太高，会显得在皱眉`);
-      assert.ok(EXPRESSIONS.error.browAlpha > EXPRESSIONS.idle.browAlpha, '出错时眉毛必须比闲置更明显');
+      assert.ok(EXPRESSIONS.idle.browAlpha <= 0.15, `idle.browAlpha=${EXPRESSIONS.idle.browAlpha} 太高`);
+      assert.ok(EXPRESSIONS.error.browAlpha > EXPRESSIONS.idle.browAlpha, '出错时眉毛必须比待机明显');
     });
 
-    ok('CSS 必须覆盖每个用到的特效（否则"在想"的小点根本不出现）', () => {
+    ok('CSS 覆盖所有状态标记，且保留系统减少动效兜底', () => {
       const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
       const css = readFileSync(resolve(srcDir, 'assets/main.css'), 'utf8');
-      // 组件里的 class 名与情绪 id 的对应（写死一份，改组件时这条会红）
-      for (const selector of ['.pet-fx.sparkle', '.pet-fx.zz', '.pet-fx.sweat', '.pet-fx.question', '.pet-fx.ring', '.pet-fx.bang', '.pet-fx.dot']) {
+      for (const selector of ['.pet-fx.sparkle', '.pet-fx.zz', '.pet-fx.sweat', '.pet-fx.ring', '.pet-fx.bang', '.pet-fx.dot']) {
         assert.ok(css.includes(selector), `main.css 缺少 ${selector}`);
       }
-      assert.ok(css.includes('@keyframes pet-eye-close'), '缺少眨眼关键帧');
-      assert.ok(css.includes('animation-duration: 0.01ms !important'), '减少动态的通配兜底不能删（宠物动画必须可被系统关闭）');
+      assert.ok(css.includes('animation-duration: 0.01ms !important'), '减少动态的通配兜底不能删');
     });
 
-    ok('被戳：同一心情连戳不重复，未知心情也有台词', () => {
+    ok('点击回应：同一状态连点轮转不重复，未知状态有兜底文案', () => {
       const seen = new Set<string>();
-      for (let i = 0; i < 3; i += 1) seen.add(pickPokeLine('idle', i));
-      assert.ok(seen.size >= 2, `连戳三次应至少两句不同，实际 ${seen.size} 句`);
+      for (let i = 0; i < 2; i += 1) seen.add(pickPokeLine('idle', i));
+      assert.ok(seen.size >= 2, `连点两次应至少两句不同，实际 ${seen.size} 句`);
       const line = pickPokeLine('nope' as 'idle', 0);
-      assert.ok(line.length > 0, '未知心情不能吐出空气泡');
+      assert.ok(line.length > 0, '未知状态不能吐出空气泡');
     });
 
-    // ── 组件侧的硬约束（静态检查，因为这几条在 DOM 里看不出来） ──
-    ok('角色本体是纯 SVG + 命令式写 DOM：组件里不许出现 useState', () => {
+    // ── 组件侧的硬约束 ──
+    ok('角色本体是纯 SVG：组件里不许出现 useState，且尊重系统减少动效', () => {
       const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
       const avatar = readFileSync(resolve(srcDir, 'components/pet/pet-avatar.tsx'), 'utf8');
-      // 每帧 setState 会让 React 以 60fps 重渲染整棵子树 —— 常驻组件绝对不能这么做
-      assert.ok(!avatar.includes('useState'), 'pet-avatar 不许用 useState（姿态必须走 ref 直写）');
-      assert.ok(avatar.includes('ticker.stop()'), '卸载必须停表，否则 rAF 泄漏');
-      assert.ok(avatar.includes('createTicker'), '动画必须走单 rAF 驱动器');
+      assert.ok(!avatar.includes('useState'), 'pet-avatar 不许用 useState（指针跟随直接写 ref）');
       assert.ok(avatar.includes('prefersReducedMotion'), '必须尊重系统"减少动态"');
     });
 
@@ -18335,13 +18274,7 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
       const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
       const layer = readFileSync(resolve(srcDir, 'components/pet/pet-layer.tsx'), 'utf8');
       assert.ok(layer.includes('queueMicrotask'), '必须合并 notify，否则每个 token 都重算一次');
-      /*
-       * 可访问名称现在由用户起的名字构成（`${design.name}：${expr.aria}`），
-       * 所以不能钉死「书签精灵」四个字——那会把"允许改名"这件事测成回归。
-       * 真正要守的是：aria-label 必须是一个**带变量的模板串**（名字与心情都要进去），
-       * 而不是写死的一句，也不能没有。
-       */
-      assert.match(layer, /aria-label=\{`\$\{design\.name\}：\$\{expr\.aria\}/, '按钮必须有含名字与心情的可访问名称');
+      assert.match(layer, /aria-label=\{`[^`]*\$\{expr\.aria\}/, '按钮必须有含当前状态的可访问名称');
       assert.ok(layer.includes('aria-live="polite"'), '气泡要用 aria-live，读屏用户也要能听到');
       assert.ok(layer.includes('const heartbeat = window.setInterval(schedule, DIRECTOR_TICK_MS)'), '闲置推进必须有心跳');
     });

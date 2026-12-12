@@ -8,7 +8,7 @@ export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   manifest: {
     name: 'MarkAI',
-    description: '你的智能书签管家 —— 自由对话的 AI Agent，整理、清理、管理浏览器收藏夹',
+    description: '浏览器书签管理扩展：用对话整理分类、排查重复与失效链接，删除前逐条确认。',
     // 固定扩展 ID（公钥，base64 无换行）。
     //
     // 为什么必须有：Chrome 派生的扩展 ID 默认依赖**加载目录的绝对路径**——没有 key 时
@@ -24,7 +24,7 @@ export default defineConfig({
     // <all_urls>：兼容任意自定义 Base URL（OpenAI / DeepSeek / Moonshot / 本地 Ollama / 代理）
     host_permissions: ['<all_urls>'],
     action: {
-      default_title: 'MarkAI 智能书签管家',
+      default_title: 'MarkAI 书签管理',
     },
     // 设置页打开方式由 entrypoint 的 options.html meta 标签配置（openInTab: true）
     side_panel: {

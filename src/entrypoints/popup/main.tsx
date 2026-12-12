@@ -225,21 +225,21 @@ function PopupApp() {
   };
 
   return (
-    <div className="w-[320px]">
+    <div className="flex min-h-full w-full min-w-[320px] flex-col bg-background">
       <ThemeProvider />
       <AppearanceLayer />
-      <div className="flex h-12 items-center gap-2 border-b border-border bg-card px-3">
+      <header className="mk-topbar gap-2 px-3.5">
         <BrandMark />
-        <span className="ml-auto text-2xs tabular-nums text-muted-foreground/70">
+        <span className="ml-auto text-2xs tabular-nums text-muted-foreground/80">
           <span data-testid="popup-version">v{appVersion()}</span>
         </span>
-        <Button variant="ghost" size="icon-sm" onClick={openOptions} title="AI 设置" aria-label="AI 设置">
+        <Button variant="ghost" size="icon-sm" onClick={openOptions} title="设置" aria-label="设置">
           <Settings className="h-3.5 w-3.5" />
         </Button>
-      </div>
+      </header>
 
       {/* 最常用动作放在首屏：不夹在几张状态卡中间，也不等用户滚到按钮才看见 */}
-      <div className="border-b border-border px-3 py-2.5">
+      <div className="border-b border-border bg-card px-3 py-2">
         <Button
           variant="default"
           className="w-full"
@@ -258,11 +258,11 @@ function PopupApp() {
         {saveError && <p className="mt-1.5 text-center text-2xs text-destructive">{saveError}</p>}
       </div>
 
-      <div className="space-y-2 p-3">
+      <div className="flex-1 space-y-2 p-3">
         {/* Agent 处理中提示 */}
         {taskRunning && (
-          <div className="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-muted px-3 py-2">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+          <div className="mk-surface-accent flex items-center gap-2 px-3 py-2">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
             <span className="text-2xs font-medium text-accent">Agent 正在处理中…</span>
           </div>
         )}
@@ -270,10 +270,10 @@ function PopupApp() {
         {/* 待办卡片 */}
         <div
           data-testid="popup-pending"
-          className="rounded-xl border border-border bg-card p-3 transition-colors hover:border-accent/30"
+          className="mk-surface-card p-2.5"
         >
           <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-destructive/10 text-destructive">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-destructive/10 text-destructive">
               <Trash2 className="h-3 w-3" />
             </span>
             <span className="text-xs font-medium text-foreground">待删除清单</span>
@@ -309,11 +309,11 @@ function PopupApp() {
           type="button"
           data-testid="popup-organize"
           onClick={() => openFullPage('#organize')}
-          className="w-full rounded-xl border border-border bg-card p-3 text-left transition-colors hover:border-accent/30 hover:bg-muted/30"
+          className="mk-surface-card mk-surface-interactive w-full p-2.5 text-left"
           title="查看整理记录（动了哪些书签、能否重试）"
         >
           <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent-muted text-accent">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-accent-muted text-accent">
               <Wand2 className="h-3 w-3" />
             </span>
             <span className="text-xs font-medium text-foreground">自动整理</span>
@@ -335,11 +335,11 @@ function PopupApp() {
         <button
           type="button"
           onClick={() => openFullPage()}
-          className="w-full rounded-xl border border-border bg-card p-3 text-left transition-colors hover:border-accent/30 hover:bg-muted/30"
+          className="mk-surface-card mk-surface-interactive w-full p-2.5 text-left"
           title="打开完整管理页"
         >
           <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
               <MessageSquare className="h-3 w-3" />
             </span>
             <span className="truncate text-xs font-medium text-foreground">
@@ -347,16 +347,16 @@ function PopupApp() {
             </span>
           </div>
           <p className="mt-2 line-clamp-2 text-2xs leading-4 break-words text-muted-foreground">
-            {lastText || '还没有对话记录。打开管理页，开始与 Agent 对话吧。'}
+            {lastText || '暂无对话记录。打开完整管理页可发起对话。'}
           </p>
         </button>
 
         {/* 未配置提示 */}
         {!aiConfigured && (
-          <div className="rounded-xl border border-accent/30 bg-accent-muted p-3">
+          <div className="mk-surface-accent p-2.5">
             <p className="text-xs font-medium text-accent">AI 服务尚未配置</p>
             <p className="mt-1 text-2xs leading-4 text-muted-foreground">
-              配置 API Key 与模型后，Agent 才能开始工作。
+              需先填写 API Key 和模型，才能使用对话与自动归类。
             </p>
             <Button size="sm" variant="default" className="mt-2 w-full" onClick={openOptions}>
               去配置
@@ -365,7 +365,7 @@ function PopupApp() {
         )}
 
         {/* 入口按钮：主操作只有一个，其余收成次级 */}
-        <div className="space-y-2 pt-1">
+        <div className="space-y-2 pt-0.5">
           {/* 两个实心按钮会互相抢注意力：AI 未配置时真正的下一步是「去配置」 */}
           <Button variant={aiConfigured ? 'default' : 'outline'} className="w-full" onClick={() => openFullPage()}>
             打开完整管理页
@@ -375,7 +375,7 @@ function PopupApp() {
               type="button"
               data-testid="save-suggestion"
               onClick={() => void saveCurrentTab(suggestion.folderId)}
-              className="flex w-full items-start gap-2 rounded-xl border border-accent/30 bg-accent-muted px-3 py-2 text-left transition-colors hover:bg-accent/15"
+              className="mk-surface-accent mk-surface-interactive flex w-full items-start gap-2 px-3 py-2 text-left"
             >
               <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
               <span className="min-w-0 flex-1">
@@ -397,14 +397,15 @@ function PopupApp() {
             </Button>
             <Button variant="outline" onClick={openOptions}>
               <Settings className="h-3.5 w-3.5" />
-              AI 设置
+              设置
             </Button>
           </div>
         </div>
       </div>
-      <div className="border-t border-border bg-card px-3 py-2 text-center text-2xs text-muted-foreground/70">
-        Ctrl+Shift+M 随时打开侧边栏
-      </div>
+      <footer className="flex items-center justify-center gap-1.5 border-t border-border bg-card px-3.5 py-2 text-2xs text-muted-foreground">
+        <kbd className="mk-kbd">Ctrl+Shift+M</kbd>
+        <span>打开侧边栏</span>
+      </footer>
     </div>
   );
 }

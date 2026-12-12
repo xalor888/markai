@@ -23,12 +23,10 @@ import { ShortcutsDialog } from '@/components/common/shortcuts-dialog';
 import { ErrorBoundary } from '@/components/common/error-boundary';
 import { useUIStore } from '@/stores/uiStore';
 import { PetLayer } from '@/components/pet/pet-layer';
-import { PetStudio } from '@/components/pet/pet-studio';
 import { IdeaPanel } from '@/components/ideas/idea-panel';
 import { CleanupSheet } from '@/components/ideas/cleanup-sheet';
 import { UpdateCheckDialog, useUpdateAvailable } from '@/components/update/update-check-dialog';
 import { useIdeasStore } from '@/stores/ideasStore';
-import { openPetStudio } from '@/stores/petStudioStore';
 import { CHAT_WIDTH_MAX, CHAT_WIDTH_MAX_COMPACT, clampChatWidth } from '@/lib/chat-width';
 import {
   clearSearchHistory,
@@ -470,7 +468,7 @@ export function Workspace({
        */}
       <header
         data-testid="topbar"
-        className="flex h-14 min-w-0 shrink-0 items-center gap-3 border-b border-border bg-card px-4"
+        className="mk-topbar min-w-0 gap-3 px-3.5 sm:px-4"
       >
         <BrandMark />
         {/*
@@ -507,10 +505,10 @@ export function Workspace({
               // 给"点最近搜索"留出 mousedown→click 的时间；直接失焦会先卸载面板
               window.setTimeout(() => setSearchFocused(false), 120);
             }}
-            className="h-9 w-full rounded-lg border border-border bg-background pr-16 pl-9 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 hover:border-input focus:border-ring focus:bg-card focus-visible:ring-2 focus-visible:ring-ring/20 [&::-webkit-search-cancel-button]:hidden"
+            className="h-8 w-full rounded-sm border border-input bg-background pr-14 pl-8.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 hover:border-input focus:border-ring focus:bg-card focus-visible:ring-2 focus-visible:ring-ring/20 [&::-webkit-search-cancel-button]:hidden"
           />
           {!searchQuery && (
-            <kbd className="pointer-events-none absolute top-1/2 right-2.5 hidden -translate-y-1/2 items-center gap-0.5 rounded-xs border border-border bg-muted/60 px-1.5 py-0.5 font-sans text-2xs text-muted-foreground/70 sm:flex">
+            <kbd className="mk-kbd pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 items-center gap-0.5 sm:flex">
               ⌘K
             </kbd>
           )}
@@ -608,7 +606,7 @@ export function Workspace({
                 setOrganizeLogOpen(true);
                 setOrganizeAlert(false);
               }}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-accent/30 bg-accent-muted px-2.5 py-1.5 text-2xs font-medium text-accent transition-colors hover:bg-accent/15"
+              className="flex shrink-0 items-center gap-1.5 rounded-sm border border-accent/30 bg-accent-muted px-2.5 py-1 text-2xs font-medium text-accent transition-colors hover:bg-accent/15"
               title="有整理方案等待确认"
               data-testid="staged-pending-pill"
             >
@@ -621,7 +619,7 @@ export function Workspace({
             <button
               type="button"
               onClick={() => setDeletionsOpen(true)}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-2xs font-medium text-destructive transition-colors hover:bg-destructive/15"
+              className="flex shrink-0 items-center gap-1.5 rounded-sm border border-destructive/30 bg-destructive/10 px-2.5 py-1 text-2xs font-medium text-destructive transition-colors hover:bg-destructive/15"
               title="查看待删除清单"
             >
               <Trash2 className="h-3 w-3" />
@@ -641,7 +639,6 @@ export function Workspace({
             onDeletions={() => setDeletionsOpen(true)}
             onCleanup={() => setCleanupOpen(true)}
             onIdeas={openIdeas}
-            onPetStudio={openPetStudio}
             onCheckUpdate={() => setUpdateOpen(true)}
             onOrganize={() => {
               setOrganizeLogOpen(true);
@@ -840,7 +837,6 @@ export function Workspace({
       <BookmarkDialogs />
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       <DeletionsDialog open={deletionsOpen} onOpenChange={setDeletionsOpen} />
-      <PetStudio />
       <IdeaPanel />
       <CleanupSheet open={cleanupOpen} onOpenChange={setCleanupOpen} />
       <UpdateCheckDialog open={updateOpen} onOpenChange={setUpdateOpen} />

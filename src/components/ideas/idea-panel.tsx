@@ -56,26 +56,10 @@ function IdeaCard({
   return (
     <article
       data-testid={`idea-card-${idea.id}`}
-      /*
-       * 卡片用玻璃层：面板本身是 .mk-glass-2，卡片如果还是实心 bg-card，
-       * 就会变成"玻璃上贴一张白纸"——面板的折射在卡片处断掉。
-       * 这里用半透明底 + 内高光，让卡片的边缘也有厚度。
-       */
-      className={cn(
-        'group relative overflow-hidden rounded-[12px] p-3 transition-colors',
-        'border border-white/55 bg-card/45 backdrop-blur-sm',
-        'shadow-[inset_0_1px_0_rgb(255_255_255/0.75),0_1px_2px_rgb(16_24_40/0.05)]',
-        'hover:border-accent/45 hover:bg-card/60',
-        'dark:border-white/10 dark:bg-white/[0.055] dark:hover:border-accent/40 dark:hover:bg-white/[0.08]',
-      )}
+      className="mk-surface-card mk-surface-interactive group relative p-3"
     >
-      {/* 左上角镜面：和设置页卡片同一套语言，玻璃才像同一块材质 */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.5),transparent_46%)] dark:bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.08),transparent_46%)]"
-      />
       <div className="flex items-start gap-2">
-        <span className="relative mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-white/60 bg-card/70 text-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.9)] dark:border-white/12 dark:bg-white/[0.08]">
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-accent-muted text-accent">
           {idea.source === 'model' ? <Sparkles className="h-3 w-3" /> : <Lightbulb className="h-3 w-3" />}
         </span>
         <div className="min-w-0 flex-1">
@@ -306,7 +290,7 @@ export function IdeaPanel() {
       open={open}
       onOpenChange={setOpen}
       title="点子"
-      description="观察你的书签库，提几个现在就能做的事。点「开始」会让 Agent 接着做，删除仍需你确认。"
+      description="扫描当前书签库生成可执行建议。点「开始」将指令发给 Agent，删除前仍需确认。"
       width="w-[460px]"
       testId="idea-panel"
       footer={
@@ -320,7 +304,7 @@ export function IdeaPanel() {
             title="不带固定任务，让 Agent 自己判断这个库该先做什么"
           >
             <Sparkles className="h-3 w-3" />
-            看看这个库
+            整体分析书签库
           </Button>
           <div className="flex items-center gap-1.5">
             <Button
@@ -351,17 +335,13 @@ export function IdeaPanel() {
          */}
         {profile.total > 0 && (
           <div
-            className="relative overflow-hidden rounded-[12px] border border-white/55 bg-card/40 px-3 py-2.5 backdrop-blur-sm dark:border-white/10 dark:bg-white/[0.05]"
+            className="mk-surface-card px-3 py-2.5"
             data-testid="idea-library-profile"
           >
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.45),transparent_46%)] dark:bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.07),transparent_46%)]"
-            />
-            <p className="relative text-2xs leading-4 text-muted-foreground" data-testid="idea-library-line">
+            <p className="text-2xs leading-4 text-muted-foreground" data-testid="idea-library-line">
               {profileLine}
             </p>
-            <dl className="relative mt-2 grid grid-cols-4 gap-2 text-center">
+            <dl className="mt-2 grid grid-cols-4 gap-2 text-center">
               {[
                 { label: '重复', value: profile.duplicateExtra, warn: profile.duplicateExtra > 0 },
                 { label: '一年没开', value: profile.staleCount, warn: profile.staleCount > 0 },
@@ -391,12 +371,12 @@ export function IdeaPanel() {
         {loading && ideas.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-8 text-2xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            正在看书签库…
+            正在扫描书签库…
           </div>
         ) : clean ? (
           <div className="flex flex-col items-center gap-2 py-8 text-center">
             <Sparkles className="h-6 w-6 text-accent/60" />
-            <p className="text-xs font-medium">库很干净</p>
+            <p className="text-xs font-medium">暂无新建议</p>
             <p className="max-w-[280px] text-2xs leading-4 text-muted-foreground">
               {/*
                * 这句话以前是写死的「没有发现重复、空文件夹或长期未打开的书签」，

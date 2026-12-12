@@ -71,7 +71,7 @@ export const ACCENT_PRESETS: { id: AccentPreset; label: string; swatch: string }
 
 export const BACKGROUND_OPTIONS: { id: BackgroundKind; label: string; hint: string }[] = [
   { id: 'none', label: '纯色', hint: '无动画，对比度最高' },
-  { id: 'aurora', label: '极光', hint: '缓慢流动的渐变' },
+  { id: 'aurora', label: '极光', hint: '静态径向渐变，无循环动画' },
   { id: 'mesh', label: '网格', hint: '细线网格' },
   { id: 'image', label: '自定义图片', hint: '粘贴链接或上传本地图片' },
 ];

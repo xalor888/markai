@@ -169,7 +169,7 @@ export function UpdateCheckDialog({
           <p className="mt-0.5 text-2xs text-muted-foreground">
             {state?.status === 'up-to-date'
               ? `上次检查：${new Date(state.checkedAt).toLocaleTimeString('zh-CN')}`
-              : 'MarkAI 书签助手'}
+              : 'MarkAI'}
           </p>
         </div>
         <span

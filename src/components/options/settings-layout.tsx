@@ -315,7 +315,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
       <div className="mk-settings flex h-full min-h-0">
         {/* ── 目录（桌面） ── */}
         <aside className="mk-settings-nav hidden h-full w-[224px] shrink-0 flex-col border-r border-border bg-card lg:flex">
-          <div className="flex items-center justify-between px-4 pt-4 pb-3">
+          <div className="mk-topbar justify-between px-4">
             <BrandMark />
             <button
               type="button"
@@ -323,7 +323,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
               aria-label={updateAvailable ? '有新版本，打开检查更新' : '检查更新'}
               title={updateAvailable ? '有新版本' : '检查更新'}
               data-testid="settings-check-update"
-              className="relative rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="relative rounded-sm p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               {updateAvailable && (
@@ -332,7 +332,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          <div className="px-3 pb-2">
+          <div className="px-3 pt-3 pb-2">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
@@ -361,9 +361,9 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
                   <X className="h-3 w-3" />
                 </button>
               ) : (
-                <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded-sm border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
+                <kbd className="mk-kbd pointer-events-none absolute top-1/2 right-2 -translate-y-1/2">
                   {IS_MAC ? '⌘K' : 'Ctrl K'}
-                </span>
+                </kbd>
               )}
             </div>
           </div>
@@ -371,7 +371,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
           <nav aria-label="设置分类" className="flex-1 overflow-y-auto px-2 pb-4">
             {GROUPS.map((group) => (
               <div key={group.id} className="mt-3 first:mt-1">
-                <p className="mb-1 px-2 text-2xs font-medium tracking-[0.08em] text-muted-foreground/70">
+                <p className="mk-section-eyebrow mb-1 px-2">
                   {group.label}
                 </p>
                 <div className="space-y-px">
@@ -408,7 +408,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
           </nav>
 
           <div className="border-t border-border px-3 py-3">
-            <p className="mb-1.5 px-1 text-2xs font-medium tracking-[0.08em] text-muted-foreground/70">
+            <p className="mk-section-eyebrow mb-1.5 px-1">
               主题
             </p>
             <ThemeSegment />
@@ -429,8 +429,8 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
 
         {/* ── 内容区 ── */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="shrink-0 border-b border-border bg-background">
-            <div className="mx-auto flex w-full max-w-[820px] items-center justify-between gap-3 px-4 py-3 sm:px-7">
+          <header className="mk-topbar">
+            <div className="mx-auto flex w-full max-w-[820px] items-center justify-between gap-3 px-4 sm:px-7">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="lg:hidden">
                   <BrandMark />

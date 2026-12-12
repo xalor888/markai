@@ -409,7 +409,7 @@ export function ChatPanel({
         : `请整理书签文件夹「${folderTitle}」：浏览其全部书签，在**这个文件夹内部**创建合适的子分类，并把书签归类移动到位。`,
     },
     {
-      label: '智能扫描清理',
+      label: '扫描失效与过时书签',
       icon: ScanSearch,
       prompt:
         '请全面扫描我的书签：找出死链、短期促销页、失效的文档或 API 页面，以及超过 2 年未访问的过时内容。用 check_urls 实测关键链接，并给出删除提议（每条附理由）。注意：你只能提交删除提议，不要声称已删除，等待我在界面确认。',
@@ -979,7 +979,7 @@ export function ChatPanel({
               </button>
             </div>
             <p className="shrink-0 border-b border-border px-3 py-2 text-2xs leading-4 text-muted-foreground">
-              整理书签时我会遵守这些约定；停用只是不参与决策，内容仍保留。对话里说「记住：…」也会写进来。
+              整理书签时按已启用的条目执行；停用后不参与整理但保留内容。对话中输入「记住：…」会自动写入。
             </p>
             <div className="min-h-0 flex-1 overflow-y-auto p-2">
               {memories.length === 0 ? (
@@ -1413,9 +1413,9 @@ function EmptyState({
             <BookMarked className="h-5 w-5" strokeWidth={2.1} />
           </span>
           <div>
-            <p className="text-sm font-semibold text-foreground">我是你的书签管家</p>
+            <p className="text-sm font-semibold text-foreground">书签助手</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              让我整理、扫描、清理收藏夹。直接说你要什么，或从下面挑一个开始。
+              支持分类整理、重复与死链排查。直接输入指令，或点下方快捷操作。删除前需手动确认。
             </p>
           </div>
           {!configured && (
@@ -1434,7 +1434,7 @@ function EmptyState({
             type="button"
             data-testid="agent-digest"
             onClick={() => document.dispatchEvent(new CustomEvent('markai:open-organize-log'))}
-            className="group flex w-full items-center gap-2.5 rounded-xl border border-border bg-muted/30 p-2.5 text-left transition-colors hover:border-accent/30 hover:bg-muted/50"
+            className="mk-surface-card mk-surface-interactive group flex w-full items-center gap-2.5 p-2.5 text-left"
           >
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent-muted text-accent">
               <Wand2 className="h-3 w-3" />
@@ -1458,11 +1458,11 @@ function EmptyState({
            */
           <div
             data-testid="pet-suggestion"
-            className="rounded-xl border border-accent/25 bg-accent-muted/60 p-3 text-left"
+            className="mk-surface-accent p-3 text-left"
           >
             <p className="flex items-center gap-1.5 text-2xs font-medium text-accent">
               <Sparkles className="h-3 w-3" />
-              我注意到一件事
+              待处理项
             </p>
             <p className="mt-1 text-xs leading-5 text-foreground">{suggestion.text}</p>
             <div className="mt-2 flex items-center gap-1.5">
@@ -1481,8 +1481,8 @@ function EmptyState({
            * 习惯候选：一次只问一条，且必须能拒绝。
            * 拒绝要真的生效（30 天内不再问），否则"可以拒绝"只是摆设。
            */
-          <div data-testid="habit-candidate" className="rounded-xl border border-border bg-card p-3 text-left">
-            <p className="text-2xs leading-4 text-muted-foreground">要我记住这句话吗？</p>
+          <div data-testid="habit-candidate" className="mk-surface-card p-3 text-left">
+            <p className="text-2xs leading-4 text-muted-foreground">写入长期记忆？</p>
             <p className="mt-1 text-xs leading-5 text-foreground">「{habit.text}」</p>
             <div className="mt-2 flex items-center gap-1.5">
               <Button size="sm" variant="secondary" onClick={() => void onAcceptHabit(habit.text)}>
@@ -1513,7 +1513,7 @@ function EmptyState({
               disabled={chip.disabled}
               onClick={() => start(chip.prompt)}
               title={!configured ? '请先配置 AI 服务' : chip.title}
-              className="group flex w-full items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5 text-left transition-colors hover:border-accent/40 hover:bg-muted/40 disabled:pointer-events-none disabled:opacity-40"
+              className="mk-surface-card mk-surface-interactive group flex w-full items-center gap-2.5 px-3 py-2.5 text-left disabled:pointer-events-none disabled:opacity-40"
             >
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent-muted text-accent">
                 <chip.icon className="h-3.5 w-3.5" />
@@ -1529,8 +1529,8 @@ function EmptyState({
           <p className="flex items-start gap-1.5 text-left text-2xs leading-4 text-muted-foreground/70">
             <Wand2 className="mt-px h-3 w-3 shrink-0 text-accent/70" aria-hidden="true" />
             <span>
-              收藏任意网页后我会自动归类。想知道动了哪些、或撤销某一步，点顶栏
-              <span className="text-muted-foreground">「整理」</span>。
+              收藏网页后会自动归类。查看变动或撤销，打开顶栏
+              <span className="text-muted-foreground">「更多 → 整理记录」</span>。
             </span>
           </p>
         )}

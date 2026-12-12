@@ -1279,7 +1279,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               <span className="tabular-nums text-muted-foreground/50">{count}</span>
             </button>
           ))}
-          {activeTag && (
+          {effectiveTag && (
             <button
               type="button"
               onClick={() => {
@@ -1299,7 +1299,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
             title="管理标签（重命名 / 合并 / 删除）"
             className={cn(
               'flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
-              !activeTag && 'ml-auto',
+              !effectiveTag && 'ml-auto',
             )}
           >
             <Settings2 className="h-3 w-3" />

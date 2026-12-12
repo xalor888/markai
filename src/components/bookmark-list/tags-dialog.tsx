@@ -12,12 +12,12 @@ import { Input } from '@/components/ui/input';
 import { pushToast } from '@/lib/toast';
 import { findNode, useBookmarkStore } from '@/stores/bookmarkStore';
 import {
-  addTags,
   addTagsToBookmarks,
   collectTagCounts,
   MAX_TAGS_PER_BOOKMARK,
   readTagMap,
   setBookmarkTags,
+  validateTagAddition,
   type TagMap,
 } from '@/lib/bookmarks/tags';
 
@@ -57,16 +57,12 @@ export function TagsDialog({
   }, [map, chips]);
 
   const add = (raw: string) => {
-    const next = addTags(chips, [raw]);
-    if (next.length === chips.length) {
-      setError(chips.length > 0 ? '已经有这个标签了' : '标签不能为空');
+    const res = validateTagAddition(chips, raw, MAX_TAGS_PER_BOOKMARK);
+    if (!res.ok) {
+      setError(res.error);
       return;
     }
-    if (next.length > MAX_TAGS_PER_BOOKMARK) {
-      setError(`每个书签最多 ${MAX_TAGS_PER_BOOKMARK} 个标签`);
-      return;
-    }
-    setChips(next);
+    setChips(res.next);
     setInput('');
     setError('');
   };

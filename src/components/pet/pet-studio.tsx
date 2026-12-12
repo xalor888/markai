@@ -32,7 +32,7 @@ import {
 import { cn } from '@/lib/utils';
 
 /** 预览的心情：让用户看到它不只是一个静止图标 */
-const PREVIEW_STATES = ['idle', 'happy', 'thinking', 'proud'] as const;
+const PREVIEW_STATES = ['idle', 'happy', 'thinking', 'working'] as const;
 
 export function PetStudio() {
   const open = usePetStudioStore((s) => s.open);

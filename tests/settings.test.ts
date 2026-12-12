@@ -233,7 +233,7 @@ console.log('\n[S3] 卡顿回归：装饰层不许回来');
   ok('设置页里的宠物预览静止时暂停动画，悬停才播', () => {
     const pet = src('components/options/pet-settings.tsx');
     assert.match(pet, /data-pet-preview/, '预览容器要有可被 CSS 命中的标记');
-    assert.match(css, /\[data-pet-preview\] \.pet-life/);
+    assert.match(css, /\[data-pet-preview\] \.pet-fx/);
     assert.match(css, /animation-play-state: paused/);
     assert.match(css, /\[data-pet-preview\]:hover[\s\S]*?animation-play-state: running/);
   });

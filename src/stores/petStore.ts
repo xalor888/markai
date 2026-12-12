@@ -56,11 +56,9 @@ const EMPTY_CHATTER: ChatterState = { lastAnyAt: 0, lastById: {}, mutedUntil: 0 
 interface PetStore extends PetSettings {
   /** 碎碎念冷却 */
   chatterState: ChatterState;
-  /** 最近一次成功 / 失败（0 = 没有；供心情裁决使用） */
+  /** 最近一次成功 / 失败（0 = 没有；供状态判定使用） */
   lastSuccessAt: number;
   lastFailureAt: number;
-  /** 被撸了一把（双击）→ 得意 */
-  lastPrideAt: number;
   /** 最近一次用户活动（指针/键盘/点击宠物） */
   lastActiveAt: number;
   loaded: boolean;
@@ -71,7 +69,6 @@ interface PetStore extends PetSettings {
   touch: (now?: number) => void;
   markSuccess: (now?: number) => void;
   markFailure: (now?: number) => void;
-  markPride: (now?: number) => void;
   /** 记录一次发言：更新全局间隔与单条冷却 */
   spoken: (factId: string, now?: number) => void;
   /** 静默到某个时刻（用户正在打字/任务进行中） */
@@ -98,7 +95,6 @@ export const usePetStore = create<PetStore>((set, get) => ({
   chatterState: EMPTY_CHATTER,
   lastSuccessAt: 0,
   lastFailureAt: 0,
-  lastPrideAt: 0,
   lastActiveAt: 0,
   loaded: false,
 
@@ -146,7 +142,6 @@ export const usePetStore = create<PetStore>((set, get) => ({
   touch: (now = Date.now()) => set({ lastActiveAt: now }),
   markSuccess: (now = Date.now()) => set({ lastSuccessAt: now }),
   markFailure: (now = Date.now()) => set({ lastFailureAt: now }),
-  markPride: (now = Date.now()) => set({ lastPrideAt: now }),
 
   spoken: (factId, now = Date.now()) => {
     const prev = get().chatterState;

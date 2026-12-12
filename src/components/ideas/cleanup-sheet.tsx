@@ -33,7 +33,11 @@ export function CleanupSheet({ open, onOpenChange }: { open: boolean; onOpenChan
   const [probed, setProbed] = useState<BrokenProbeSummary | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
 
-  const categories = useMemo(() => computeCleanupCategories(roots, Date.now(), probed), [roots, probed]);
+  // 面板关闭时跳过整库扫描：Workspace 常驻挂载本组件，关闭态每次 roots 变动都不应白跑全树遍历
+  const categories = useMemo(
+    () => (open ? computeCleanupCategories(roots, Date.now(), probed) : []),
+    [open, roots, probed],
+  );
   const total = impactCount(categories, selection);
   const pending = pendingProbeKinds(categories, selection);
   const prompt = buildCleanupPrompt(categories, selection);
@@ -44,14 +48,17 @@ export function CleanupSheet({ open, onOpenChange }: { open: boolean; onOpenChan
    * 用"参与检测的 http 链接 id 集合"做签名，而不是数组引用：书签重命名、
    * 移动文件夹都会触发 roots 更新，但那些书签的可达性没有变，没必要让用户
    * 白等一次几分钟的检测。只有增删/改 URL 才真正需要重测。
+   * 面板关闭且从未跑过检测时直接返回空串，避免每次书签改动都展平整棵树拼接大字符串。
    */
   const probeSignature = useMemo(
     () =>
-      flattenBookmarks(roots)
-        .filter((it) => /^https?:\/\//i.test(it.url))
-        .map((it) => `${it.id}:${it.url}`)
-        .join('\n'),
-    [roots],
+      open || probed !== undefined
+        ? flattenBookmarks(roots)
+            .filter((it) => /^https?:\/\//i.test(it.url))
+            .map((it) => `${it.id}:${it.url}`)
+            .join('\n')
+        : '',
+    [open, probed, roots],
   );
   const lastSignature = useRef(probeSignature);
   useEffect(() => {

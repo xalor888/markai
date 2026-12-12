@@ -37,6 +37,9 @@ const EFFORT_LABEL: Record<Idea['effort'], string> = {
   deep: '需要一会儿',
 };
 
+/** 关闭态的空库画像：面板常驻挂在 Workspace，未打开时不扫描整棵书签树 */
+const EMPTY_LIBRARY_PROFILE = buildLibraryProfile([], 0);
+
 /** 把 prompt 交给 workspace 的 Agent（workspace.tsx 里监听） */
 function dispatchPrompt(prompt: string) {
   document.dispatchEvent(new CustomEvent('markai:agent-prompt', { detail: prompt }));
@@ -149,8 +152,11 @@ export function IdeaPanel() {
    * 直接从当前树算，不额外存盘——它是"此刻看到的库"，跟着书签变动即时更新，
    * 不需要等一次刷新。`describeLibrary` 里每个数字都来自真实统计。
    */
-  const profile = useMemo(() => buildLibraryProfile(roots, Date.now()), [roots]);
-  const profileLine = useMemo(() => describeLibrary(profile), [profile]);
+  const profile = useMemo(
+    () => (open ? buildLibraryProfile(roots, Date.now()) : EMPTY_LIBRARY_PROFILE),
+    [open, roots],
+  );
+  const profileLine = useMemo(() => (open ? describeLibrary(profile) : ''), [open, profile]);
 
   const load = useCallback(
     async (nextRound: number) => {
@@ -192,6 +198,7 @@ export function IdeaPanel() {
    * 这里用「库规模签名」作为第二个触发条件：树到了/条数变了就重算一次。
    */
   const librarySignature = useMemo(() => {
+    if (!open) return '';
     let bookmarks = 0;
     let folders = 0;
     const walk = (node: chrome.bookmarks.BookmarkTreeNode) => {
@@ -203,7 +210,7 @@ export function IdeaPanel() {
     };
     for (const root of roots) walk(root);
     return `${bookmarks}:${folders}`;
-  }, [roots]);
+  }, [open, roots]);
 
   const lastSignature = useRef('');
   useEffect(() => {

@@ -79,8 +79,13 @@ function useSemanticBookmarks(
   return state;
 }
 
+/** 稳定的空集合：面板关闭时跳过整棵书签树的展平与分组计算 */
+const EMPTY_COMMANDS: CommandItem[] = [];
+const EMPTY_PALETTE_GROUPS: PaletteGroup[] = [];
+
 /** 书签组由混合检索结果替换；其余分组（动作/文件夹）保持同步关键词排序 */
 function useSemanticPaletteGroups(
+  enabled: boolean,
   all: CommandItem[],
   query: string,
   recent: readonly RecentEntry[],
@@ -88,6 +93,7 @@ function useSemanticPaletteGroups(
   asOf: string,
 ): PaletteGroup[] {
   return useMemo(() => {
+    if (!enabled) return EMPTY_PALETTE_GROUPS;
     const q = query.trim();
     const syncGroups = buildPaletteGroups(all, q, recent, 40);
     if (!q || asOf !== q || hits.length === 0) return syncGroups;
@@ -107,7 +113,7 @@ function useSemanticPaletteGroups(
     // 精确/前缀命中要显眼：放到动作与文件夹之前
     const pinned = hits.some((hit) => hit.reason === 'exact' || hit.reason === 'prefix');
     return pinned ? [bookmarkGroup, ...others] : [...others, bookmarkGroup];
-  }, [all, query, recent, hits, asOf]);
+  }, [enabled, all, query, recent, hits, asOf]);
 }
 
 /**
@@ -145,8 +151,9 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     return () => clearTimeout(t);
   }, [open]);
 
-  /** 数据源：动作 + 文件夹 + 全部书签（顺序决定同分时的先后） */
+  /** 数据源：动作 + 文件夹 + 全部书签（关闭态不遍历整库，打开时按需构建） */
   const all = useMemo<CommandItem[]>(() => {
+    if (!presence.mounted) return EMPTY_COMMANDS;
     const view = (mode: 'overview' | 'list' | 'timeline') =>
       document.dispatchEvent(new CustomEvent('markai:view', { detail: mode }));
 
@@ -275,10 +282,17 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     walk(roots);
 
     return [...actions, ...folders, ...bookmarks];
-  }, [roots, setSearchQuery, setTreeCollapsed]);
+  }, [presence.mounted, roots, setSearchQuery, setTreeCollapsed]);
 
   const semanticBookmarks = useSemanticBookmarks(open, roots, query);
-  const paletteGroups = useSemanticPaletteGroups(all, query, recent, semanticBookmarks.hits, semanticBookmarks.asOf);
+  const paletteGroups = useSemanticPaletteGroups(
+    presence.mounted,
+    all,
+    query,
+    recent,
+    semanticBookmarks.hits,
+    semanticBookmarks.asOf,
+  );
   const flat = useMemo(() => paletteGroups.flatMap((g) => g.items), [paletteGroups]);
   /** 命中原因只用于副标题与小标记；排序已经由 searchBookmarks 决定 */
   const reasonById = useMemo(

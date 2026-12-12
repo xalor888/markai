@@ -291,8 +291,8 @@ export function OrganizeLogDialog({ open, onOpenChange }: { open: boolean; onOpe
         </Button>
       }
     >
-      {/* 待确认的整理方案：放在最前面——它比"过去整理了多少"更该被看到 */}
-      <StagedBatchesCard refreshToken={stagedToken} onChanged={() => void refresh({ silent: true })} />
+      {/* 待确认的整理方案：仅对话框打开时挂载，关闭态不白跑全树目录收集与存储读取 */}
+      {open && <StagedBatchesCard refreshToken={stagedToken} onChanged={() => void refresh({ silent: true })} />}
 
       {/* 统计条：一眼看到「今天帮我整理了几条」 */}
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
@@ -477,7 +477,7 @@ export function OrganizeLogDialog({ open, onOpenChange }: { open: boolean; onOpe
             return (
               <Fragment key={e.id}>
               {day !== prevDay && (
-                <div className="sticky top-0 z-10 border-b border-border/60 bg-muted/70 px-3 py-1 text-2xs font-medium text-muted-foreground backdrop-blur">
+                <div className="sticky top-0 z-10 border-b border-border/60 bg-muted px-3 py-1 text-2xs font-medium text-muted-foreground">
                   {day}
                 </div>
               )}

@@ -11661,18 +11661,71 @@ async function okA(name: string, fn: () => Promise<void> | void) {
     await okA('flushStreamPersist：退出时确实触发了一次落盘（不再只等 chat:done）', async () => {
       const original = useAIStore.getState()._persist;
       let calls = 0;
+      let passedForce: boolean | undefined;
       useAIStore.setState({
-        _persist: async () => {
+        _persist: async (force?: boolean) => {
           calls++;
+          passedForce = force;
         },
       });
       try {
         flushStreamPersist();
         await new Promise((r) => setTimeout(r, 30));
         assert.equal(calls, 1, `应触发 1 次落盘，实际 ${calls}`);
+        assert.equal(passedForce, false, '退出落盘不得传 force=true，否则会覆盖另一窗口的新消息');
       } finally {
         useAIStore.setState({ _persist: original });
       }
+    });
+
+    await okA('flushStreamPersist：空闲窗口切后台不得抹掉另一窗口刚写入的新消息', async () => {
+      const oldMsg = {
+        id: 'm-old',
+        role: 'user' as const,
+        createdAt: 1000,
+        blocks: [{ kind: 'text' as const, text: '早先的消息' }],
+      };
+      const otherWindowMsg = {
+        id: 'm-other-win',
+        role: 'assistant' as const,
+        createdAt: 2000,
+        blocks: [{ kind: 'text' as const, text: '侧边栏刚生成的新回复' }],
+      };
+      storageMap.set(AI_STORAGE_KEY, {
+        conversations: [
+          {
+            id: convId,
+            title: 'T103',
+            createdAt: 1000,
+            updatedAt: 2000,
+            messages: [oldMsg, otherWindowMsg],
+          },
+        ],
+        activeId: convId,
+      });
+      // 本窗口内存里还是旧快照（还没收到另一窗口的同步）
+      useAIStore.setState({
+        conversations: [
+          {
+            id: convId,
+            title: 'T103',
+            createdAt: 1000,
+            updatedAt: 1000,
+            messages: [oldMsg as never],
+          },
+        ],
+        activeId: convId,
+        messages: [oldMsg as never],
+        deletedIds: [],
+        clearedIds: [],
+      });
+      flushStreamPersist();
+      await new Promise((r) => setTimeout(r, 40));
+      const stored = storageMap.get(AI_STORAGE_KEY) as {
+        conversations: { id: string; messages: { id: string }[] }[];
+      };
+      const ids = stored.conversations.find((c) => c.id === convId)?.messages.map((m) => m.id) ?? [];
+      assert.deepEqual(ids, ['m-old', 'm-other-win'], '另一窗口的新消息必须保留，不能被切标签页覆盖');
     });
 
     await okA('恢复：残留的 streaming 被判定为「被打断」，内容原样保留', async () => {

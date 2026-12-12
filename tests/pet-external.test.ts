@@ -1,29 +1,25 @@
 /**
- * ── 根线（宠物工作室 + 对外接口）的测试 ──
+ * ── 宠物精简边界 + 对外接口的测试 ──
  *
- * 两条线各自最容易坏的地方不同，所以分开测：
- *  · 宠物：storage 里可能是旧版本数据/半截对象，造型必须被洗成合法值而不是白屏；
- *  · 对外接口：安全边界是"拒绝"而不是"报错"，任何一条闸门漏了都是真实风险。
+ * 覆盖两条线：
+ *  · 宠物：移除「制作宠物」后，设置收口到少量开关/尺寸，旧版遗留 design 字段静默忽略不崩；
+ *  · 对外接口：安全边界是"拒绝"而不是"报错"，工具清单只含书签工具，不留宠物半截接口。
  *
  * 运行：npx tsx tests/pet-external.test.ts
  */
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
-  PET_ACCESSORIES,
-  PET_ACCESSORY_LABELS,
-  PET_ACCESSORY_PATHS,
-  PET_ACCESSORY_STYLE,
-  PET_BODY_PATHS,
-  PET_CATCHPHRASE_MAX,
-  PET_DEFAULT_DESIGN,
-  PET_NAME_MAX,
-  PET_PALETTES,
-  PET_SPECIES,
-  cleanPetText,
-  isDefaultDesign,
-  normalizePetDesign,
-  paletteById,
-} from '../src/lib/pet/design';
+  PET_DEFAULT_SETTINGS,
+  PET_SIZES,
+  PET_STORAGE_KEY,
+  pickPetSettings,
+  usePetStore,
+} from '../src/stores/petStore';
+import { EXPRESSIONS } from '../src/lib/pet/mood';
+import { PET_BODY_PATH, PET_MOUTHS, PET_PALETTES } from '../src/lib/pet/geometry';
 import {
   MAX_ARGS_BYTES,
   MIN_TOKEN_LENGTH,
@@ -39,6 +35,9 @@ import {
 import { EXTERNAL_API_DEFAULT, type ExternalApiConfig } from '../src/lib/features/external';
 import { enqueueExternalDeletions } from '../src/lib/external/runtime';
 import type { DeletionProposal } from '../src/lib/ai/types';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const readSrc = (rel: string) => readFileSync(resolve(ROOT, 'src', rel), 'utf8');
 
 let passed = 0;
 function ok(name: string, fn: () => void) {
@@ -67,7 +66,12 @@ const storage: Record<string, unknown> = {};
 (globalThis as Record<string, unknown>).chrome = {
   storage: {
     local: {
-      get: async (key: string) => (key in storage ? { [key]: storage[key] } : {}),
+      get: async (keys: string | string[]) => {
+        const list = Array.isArray(keys) ? keys : [keys];
+        const out: Record<string, unknown> = {};
+        for (const k of list) if (k in storage) out[k] = storage[k];
+        return out;
+      },
       set: async (obj: Record<string, unknown>) => {
         Object.assign(storage, obj);
       },
@@ -88,85 +92,97 @@ const CONFIG: ExternalApiConfig = {
 const req = (tool: string, args: Record<string, unknown> = {}) => ({ id: 'r1', tool, args });
 
 async function main() {
-  console.log('\n[P1] 宠物造型：输入净化');
+  console.log('\n[P1] 宠物设置与制作功能移除守卫');
   {
-    ok('空对象 → 默认造型', () => {
-      assert.deepEqual(normalizePetDesign({}), PET_DEFAULT_DESIGN);
-      assert.deepEqual(normalizePetDesign(null), PET_DEFAULT_DESIGN);
-      assert.deepEqual(normalizePetDesign('nope'), PET_DEFAULT_DESIGN);
+    ok('空值与非法输入返回空补丁，默认配置不含 design 字段', () => {
+      assert.deepEqual(pickPetSettings(null), {});
+      assert.deepEqual(pickPetSettings('nope'), {});
+      assert.deepEqual(pickPetSettings({}), {});
+      assert.equal('design' in PET_DEFAULT_SETTINGS, false);
+      assert.deepEqual(Object.keys(PET_DEFAULT_SETTINGS).sort(), ['chatter', 'enabled', 'follow', 'size']);
     });
 
-    ok('非法枚举回落默认，合法值保留', () => {
-      const a = normalizePetDesign({ species: 'dragon', accessory: 'jetpack', palette: 'neon' });
-      assert.equal(a.species, PET_DEFAULT_DESIGN.species);
-      assert.equal(a.accessory, PET_DEFAULT_DESIGN.accessory);
-      assert.equal(a.palette, PET_DEFAULT_DESIGN.palette);
-      const b = normalizePetDesign({ species: 'ghost', accessory: 'crown', palette: 'plum' });
-      assert.equal(b.species, 'ghost');
-      assert.equal(b.accessory, 'crown');
-      assert.equal(b.palette, 'plum');
+    ok('非法尺寸与非布尔值被过滤，合法值保留', () => {
+      const a = pickPetSettings({ size: 999, enabled: 'yes', follow: 1, chatter: false });
+      assert.equal(a.size, undefined);
+      assert.equal(a.enabled, undefined);
+      assert.equal(a.follow, undefined);
+      assert.equal(a.chatter, false);
+      const b = pickPetSettings({ size: 72, enabled: false, follow: false, chatter: true });
+      assert.deepEqual(b, { size: 72, enabled: false, follow: false, chatter: true });
     });
 
-    ok('名字为空/全空白 → 回落默认名（不能出现无名宠物）', () => {
-      assert.equal(normalizePetDesign({ name: '   ' }).name, PET_DEFAULT_DESIGN.name);
-      assert.equal(normalizePetDesign({ name: 42 }).name, PET_DEFAULT_DESIGN.name);
-      assert.equal(normalizePetDesign({ name: '小墨' }).name, '小墨');
+    await okA('旧版 storage 含遗留 design 字段时 load 静默忽略且不崩溃', async () => {
+      storage[PET_STORAGE_KEY] = {
+        enabled: true,
+        size: 48,
+        follow: false,
+        chatter: true,
+        design: { species: 'ghost', palette: 'plum', accessory: 'crown', name: '旧名' },
+      };
+      await usePetStore.getState().load();
+      assert.equal(usePetStore.getState().size, 48);
+      assert.equal(usePetStore.getState().follow, false);
+      assert.equal('design' in usePetStore.getState(), false);
     });
 
-    ok('名字与口头禅截断到上限', () => {
-      const long = '很'.repeat(50);
-      const d = normalizePetDesign({ name: long, catchphrase: long });
-      assert.equal(d.name.length, PET_NAME_MAX);
-      assert.equal(d.catchphrase.length, PET_CATCHPHRASE_MAX);
+    await okA('update 只落盘精简后的 4 个字段，不写回 design', async () => {
+      await usePetStore.getState().update({ size: 56, follow: true, enabled: true, chatter: true });
+      const saved = storage[PET_STORAGE_KEY] as Record<string, unknown>;
+      assert.deepEqual(Object.keys(saved).sort(), ['chatter', 'enabled', 'follow', 'size']);
     });
 
-    ok('口头禅允许留空（空 = 用内置台词）', () => {
-      assert.equal(normalizePetDesign({ catchphrase: '' }).catchphrase, '');
+    ok('顶栏更多菜单与工作区不再包含「制作宠物」入口与 PetStudio', () => {
+      const menu = readSrc('components/workspace/more-menu.tsx');
+      const ws = readSrc('components/workspace/workspace.tsx');
+      assert.doesNotMatch(menu, /制作宠物|pet-studio-entry|onPetStudio/);
+      assert.doesNotMatch(ws, /PetStudio|openPetStudio|petStudioStore/);
     });
 
-    ok('控制符被压成空格，不把两句话粘在一起', () => {
-      assert.equal(cleanPetText('a\nb\tc', 20), 'a b c');
-      assert.equal(cleanPetText('  前后  ', 20), '前后');
+    ok('设置页宠物分区收口到少量开关与尺寸，不再出现「制作宠物」按钮', () => {
+      const settings = readSrc('components/options/pet-settings.tsx');
+      assert.doesNotMatch(settings, /制作宠物|openPetStudio|pet-settings-studio/);
+      assert.match(settings, /显示宠物/);
+      assert.match(settings, /眼珠跟随指针/);
+      assert.match(settings, /PET_SIZES/);
     });
 
-    ok('isDefaultDesign 只在全部字段都是默认时为真', () => {
-      assert.equal(isDefaultDesign(PET_DEFAULT_DESIGN), true);
-      assert.equal(isDefaultDesign({ ...PET_DEFAULT_DESIGN, accessory: 'glasses' }), false);
+    ok('制作宠物相关组件、store 与造型库文件均已移除', () => {
+      assert.equal(existsSync(resolve(ROOT, 'src/components/pet/pet-studio.tsx')), false);
+      assert.equal(existsSync(resolve(ROOT, 'src/stores/petStudioStore.ts')), false);
+      assert.equal(existsSync(resolve(ROOT, 'src/lib/pet/design.ts')), false);
     });
   }
 
-  console.log('\n[P2] 宠物造型：几何与配色完整性');
+  console.log('\n[P2] 宠物内联 SVG 几何与对外接口边界');
   {
-    ok('每个轮廓都有路径，且都是闭合的', () => {
-      for (const species of PET_SPECIES) {
-        const d = PET_BODY_PATHS[species];
-        assert.ok(d.length > 40, `${species} 路径过短`);
-        assert.match(d, /^M /, `${species} 必须以 M 开头`);
-        assert.match(d, /Z$/, `${species} 必须闭合`);
+    ok('身体路径为闭合内联 SVG 路径', () => {
+      assert.ok(PET_BODY_PATH.length > 40, '身体路径过短');
+      assert.match(PET_BODY_PATH, /^M /, '身体路径必须以 M 开头');
+      assert.match(PET_BODY_PATH, /Z$/, '身体路径必须闭合');
+    });
+
+    ok('每种真实状态的嘴形都有路径定义，尺寸档位非空', () => {
+      assert.deepEqual(PET_SIZES, [48, 56, 72]);
+      for (const expr of Object.values(EXPRESSIONS)) {
+        assert.ok(PET_MOUTHS[expr.mouth].length > 0, `缺少嘴形路径：${expr.mouth}`);
       }
     });
 
-    ok('每个配件都有路径与样式', () => {
-      for (const accessory of PET_ACCESSORIES) {
-        if (accessory === 'none') continue;
-        assert.ok(PET_ACCESSORY_PATHS[accessory].length > 0, `${accessory} 缺少路径`);
-        assert.ok(['stroke', 'fill'].includes(PET_ACCESSORY_STYLE[accessory]));
-        assert.ok(PET_ACCESSORY_LABELS[accessory].length > 0);
+    ok('深浅两套配色板完整且区分底色', () => {
+      for (const p of [PET_PALETTES.light, PET_PALETTES.dark]) {
+        assert.match(p.bodyTop, /^#[0-9a-f]{6}$/i);
+        assert.match(p.bodyBottom, /^#[0-9a-f]{6}$/i);
+        assert.match(p.eye, /^#[0-9a-f]{6}$/i);
       }
+      assert.notEqual(PET_PALETTES.light.bodyTop, PET_PALETTES.dark.bodyTop);
     });
 
-    ok('配色 id 唯一，且每块都有两端颜色', () => {
-      const ids = new Set<string>();
-      for (const p of PET_PALETTES) {
-        assert.equal(ids.has(p.id), false, `配色 id 重复：${p.id}`);
-        ids.add(p.id);
-        assert.match(p.top, /^#[0-9a-f]{6}$/i);
-        assert.match(p.bottom, /^#[0-9a-f]{6}$/i);
-      }
-    });
-
-    ok('未知配色 id 回落到第一块而不是 undefined', () => {
-      assert.equal(paletteById('nope').id, PET_PALETTES[0]!.id);
+    ok('对外接口仅暴露书签工具，不包含宠物造型读写半截接口', () => {
+      const names = toolManifest().map((t) => t.name);
+      assert.equal(names.some((n) => /pet/i.test(n)), false, '对外接口不该包含宠物工具');
+      assert.equal(authorize(CONFIG, CONFIG.token, req('get_pet_design')).code, 'bad_request');
+      assert.equal(authorize(CONFIG, CONFIG.token, req('set_pet_design')).code, 'bad_request');
     });
   }
 

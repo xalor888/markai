@@ -40,7 +40,6 @@ export function PetLayer({ className }: PetLayerProps) {
   const size = usePetStore((s) => s.size);
   const follow = usePetStore((s) => s.follow);
   const chatterEnabled = usePetStore((s) => s.chatter);
-  const design = usePetStore((s) => s.design);
 
   const [state, setState] = useState<PetState>('idle');
   const [bubble, setBubble] = useState<{ key: string; text: string } | null>(null);
@@ -207,11 +206,11 @@ export function PetLayer({ className }: PetLayerProps) {
         type="button"
         onClick={handleClick}
         className="pointer-events-auto block cursor-pointer rounded-full p-0 transition-transform duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
-        aria-label={`${design.name}：${expr.aria}`}
-        title={`${design.name}：${expr.aria}`}
+        aria-label={`书签精灵：${expr.aria}`}
+        title={`书签精灵：${expr.aria}`}
         data-pet-state={state}
       >
-        <PetAvatar state={state} size={size} follow={follow} decorative design={design} />
+        <PetAvatar state={state} size={size} follow={follow} decorative />
       </button>
     </div>
   );

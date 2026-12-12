@@ -19,8 +19,6 @@ import {
   PET_VIEWBOX,
   closedEyeArc,
 } from '@/lib/pet/geometry';
-import type { PetDesign } from '@/lib/pet/design';
-import { PET_ACCESSORY_PATHS, PET_ACCESSORY_STYLE, PET_BODY_PATHS, paletteById } from '@/lib/pet/design';
 import { cn } from '@/lib/utils';
 
 let uidSeed = 0;
@@ -93,21 +91,14 @@ export interface PetAvatarProps {
   follow: boolean;
   decorative?: boolean;
   className?: string;
-  /** 过渡期兼容字段（移除制作宠物后清理） */
-  design?: PetDesign;
 }
 
-export function PetAvatar({ state, size, follow, decorative, className, design }: PetAvatarProps) {
+export function PetAvatar({ state, size, follow, decorative, className }: PetAvatarProps) {
   const expr = expressionOf(state);
   const uid = useRef(`p${++uidSeed}`).current;
   const svgRef = useRef<SVGSVGElement>(null);
   const pupilRefs = useRef<Array<SVGGElement | null>>([]);
   const boxRef = useRef<{ left: number; top: number; w: number; h: number } | null>(null);
-
-  const palette = design ? paletteById(design.palette) : null;
-  const bodyPath = design ? (PET_BODY_PATHS[design.species] ?? PET_BODY_PATH) : PET_BODY_PATH;
-  const accessoryPaths = design && design.accessory !== 'none' ? PET_ACCESSORY_PATHS[design.accessory] : [];
-  const accessoryStyle = design && design.accessory !== 'none' ? PET_ACCESSORY_STYLE[design.accessory] : 'fill';
 
   // 状态切换时重设基准视线（无弹簧、直接落位，由 CSS 过渡平滑处理）
   useEffect(() => {
@@ -192,19 +183,9 @@ export function PetAvatar({ state, size, follow, decorative, className, design }
       height={size}
       role={decorative ? 'presentation' : 'img'}
       aria-hidden={decorative || undefined}
-      aria-label={decorative ? undefined : `${design?.name ?? '书签精灵'}：${expr.aria}`}
+      aria-label={decorative ? undefined : `书签精灵：${expr.aria}`}
       data-pet-state={state}
       data-testid="pet-avatar"
-      style={
-        palette
-          ? {
-              ['--pet-body-top' as string]: palette.top,
-              ['--pet-body-bottom' as string]: palette.bottom,
-              ...(palette.eye ? { ['--pet-eye' as string]: palette.eye } : {}),
-              ...(palette.pupil ? { ['--pet-pupil' as string]: palette.pupil } : {}),
-            }
-          : undefined
-      }
     >
       <defs>
         <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="30" y1="8" x2="62" y2="88">
@@ -222,8 +203,8 @@ export function PetAvatar({ state, size, follow, decorative, className, design }
       <ellipse className="pet-shadow" cx={PET_SHADOW.cx} cy={PET_SHADOW.cy} rx={PET_SHADOW.rx} ry={PET_SHADOW.ry} />
 
       <g className="pet-body-group" style={{ transform: `rotate(${expr.tilt}deg)` }}>
-        <path className="pet-body" d={bodyPath} fill={bodyGradient} />
-        <path className="pet-rim" d={bodyPath} />
+        <path className="pet-body" d={PET_BODY_PATH} fill={bodyGradient} />
+        <path className="pet-rim" d={PET_BODY_PATH} />
         <ellipse
           className="pet-sheen"
           cx={PET_SHEEN.cx}
@@ -286,19 +267,6 @@ export function PetAvatar({ state, size, follow, decorative, className, design }
           d={PET_MOUTHS[expr.mouth]}
           fill={mouthFilled ? 'currentColor' : 'none'}
         />
-
-        {accessoryPaths.length > 0 && (
-          <g
-            className="pet-accessory"
-            data-testid="pet-accessory"
-            fill={accessoryStyle === 'fill' ? 'currentColor' : 'none'}
-            stroke={accessoryStyle === 'stroke' ? 'currentColor' : 'none'}
-          >
-            {accessoryPaths.map((d, i) => (
-              <path key={i} d={d} strokeWidth={accessoryStyle === 'stroke' ? 2 : 0} />
-            ))}
-          </g>
-        )}
 
         <Fx fx={expr.fx} />
       </g>

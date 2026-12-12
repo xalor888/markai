@@ -23,12 +23,10 @@ import { ShortcutsDialog } from '@/components/common/shortcuts-dialog';
 import { ErrorBoundary } from '@/components/common/error-boundary';
 import { useUIStore } from '@/stores/uiStore';
 import { PetLayer } from '@/components/pet/pet-layer';
-import { PetStudio } from '@/components/pet/pet-studio';
 import { IdeaPanel } from '@/components/ideas/idea-panel';
 import { CleanupSheet } from '@/components/ideas/cleanup-sheet';
 import { UpdateCheckDialog, useUpdateAvailable } from '@/components/update/update-check-dialog';
 import { useIdeasStore } from '@/stores/ideasStore';
-import { openPetStudio } from '@/stores/petStudioStore';
 import { CHAT_WIDTH_MAX, CHAT_WIDTH_MAX_COMPACT, clampChatWidth } from '@/lib/chat-width';
 import {
   clearSearchHistory,
@@ -641,7 +639,6 @@ export function Workspace({
             onDeletions={() => setDeletionsOpen(true)}
             onCleanup={() => setCleanupOpen(true)}
             onIdeas={openIdeas}
-            onPetStudio={openPetStudio}
             onCheckUpdate={() => setUpdateOpen(true)}
             onOrganize={() => {
               setOrganizeLogOpen(true);
@@ -840,7 +837,6 @@ export function Workspace({
       <BookmarkDialogs />
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       <DeletionsDialog open={deletionsOpen} onOpenChange={setDeletionsOpen} />
-      <PetStudio />
       <IdeaPanel />
       <CleanupSheet open={cleanupOpen} onOpenChange={setCleanupOpen} />
       <UpdateCheckDialog open={updateOpen} onOpenChange={setUpdateOpen} />

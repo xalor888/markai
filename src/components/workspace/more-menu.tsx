@@ -1,4 +1,4 @@
-import { Activity, BookmarkPlus, BrushCleaning, Check, Keyboard, LayoutPanelLeft, Lightbulb, Maximize, MessageSquare, Monitor, Moon, MoreHorizontal, PawPrint, RefreshCw, Settings, Sparkles, Sun, Trash2, Wand2 } from 'lucide-react';
+import { Activity, BookmarkPlus, BrushCleaning, Check, Keyboard, LayoutPanelLeft, Lightbulb, Maximize, MessageSquare, Monitor, Moon, MoreHorizontal, RefreshCw, Settings, Sparkles, Sun, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useThemeStore, type Theme } from '@/stores/themeStore';
 import { useConfigStore } from '@/stores/configStore';
@@ -29,7 +29,6 @@ export function MoreMenu({
   onCleanup,
   onOrganize,
   onIdeas,
-  onPetStudio,
   onCheckUpdate,
   onSettings,
   onShortcuts,
@@ -53,8 +52,6 @@ export function MoreMenu({
   onOrganize: () => void;
   /** 打开「点子」面板 */
   onIdeas: () => void;
-  /** 打开宠物工作室 */
-  onPetStudio: () => void;
   /** 打开检查更新对话框 */
   onCheckUpdate: () => void;
   onSettings: () => void;
@@ -199,7 +196,6 @@ export function MoreMenu({
         >
           {item(BookmarkPlus, '收藏当前页面', onSaveCurrentTab)}
           {item(Lightbulb, '点子', onIdeas, { testId: 'idea-entry' })}
-          {item(PawPrint, '制作宠物', onPetStudio, { testId: 'pet-studio-entry' })}
           {item(BrushCleaning, '简单清理', onCleanup)}
           {item(Trash2, '待删除清单', onDeletions, { badge: pendingCount, danger: pendingCount > 0 })}
           {item(Wand2, '整理记录', onOrganize, { badge: stagedCount, active: organizeAlert || stagedCount > 0 })}

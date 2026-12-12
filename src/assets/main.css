@@ -493,11 +493,6 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.pet-accessory {
-  color: var(--pet-mouth);
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
 
 /* 状态标记：仅在明确的活动态（思考/执行）做克制动效，待机/休眠/完成均为静态 */
 .pet-fx-layer {

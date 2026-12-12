@@ -58,6 +58,7 @@ import { Select } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 import { InlineAction, SettingRow, SettingsSection, ToggleRow } from '@/components/options/setting-primitives';
 import { useSettingsSearch } from '@/components/options/settings-search';
+import { useDebouncedText } from '@/components/options/use-debounced-text';
 import { cn } from '@/lib/utils';
 import { findModel } from '@/lib/models/catalog';
 import { effortLabel, reasoningControl } from '@/lib/models/control';
@@ -163,14 +164,7 @@ export function ConfigForm() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [modelInput, setModelInput] = useState('');
-  /**
-   * 自定义请求头输入框。
-   *
-   * 本地 state 而不是直接绑 config：这些文本要按行解析、非法行要就地报错，
-   * 每次按键都写 storage 会让输入过程被往返覆盖（也是在别处踩过的坑）。
-   * 失焦/停止输入时才提交。
-   */
-  const [headersInput, setHeadersInput] = useState('');
+  /** 自定义请求头的就地校验错误（文本本身由 useDebouncedText 持有） */
   const [headerErrors, setHeaderErrors] = useState<string[]>([]);
   /** 书签导出的统计（按钮旁显示"将导出 N 条"；读不到时为 null，按钮禁用） */
   const [exportCounts, setExportCounts] = useState<{ bookmarks: number; folders: number } | null>(null);
@@ -240,6 +234,15 @@ export function ConfigForm() {
   const clearMemories = useMemoryStore((s) => s.clear);
   const [newMemContent, setNewMemContent] = useState('');
   const [newMemCat, setNewMemCat] = useState<MemoryCategory>('preference');
+  /**
+   * 记忆列表的分页。
+   *
+   * 记忆可以累积到几百条，全量渲染会一次挂上同样多的复选框与按钮，
+   * 每次输入/搜索都跟着重渲染。先渲染前 20 条，需要时再展开——
+   * 这与虚拟列表对用户的效果一样（看到的是"还能往下看"），
+   * 但不需要测量行高、也不会在滚动时抖。
+   */
+  const [memoryVisible, setMemoryVisible] = useState(20);
 
   // 设置保存失败必须可见：这条路径存的是 API Key 与删除模式，静默失败会变成假象
   const saveError = useConfigStore((s) => s.saveError);
@@ -349,13 +352,39 @@ export function ConfigForm() {
   const effectiveWindow = config.contextWindow ?? autoWindow;
   const isAuto = typeof config.contextWindow !== 'number';
 
-  // 自定义请求头：从配置载入一次（之后由用户输入驱动，避免被往返覆盖）
+  // 自定义请求头：配置变化时重算校验结果（输入中的错误在 onChange 里就地更新）
   useEffect(() => {
-    setHeadersInput(config.customHeaders ?? '');
     setHeaderErrors(parseCustomHeaders(config.customHeaders).errors);
-    // 只在首次载入配置时同步；用户编辑期间不覆盖输入框
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [config.customHeaders]);
+
+  /*
+   * 文本字段去抖落库。
+   *
+   * 这几个输入框以前每敲一个字就 `update()` 一次：整个 ConfigForm 重渲染，
+   * 还要写一遍 chrome.storage.local。本地回显仍然即时（受控 value），
+   * 只有"写配置"这一步合并到停止输入 300ms 后；失焦/回车立即 flush。
+   */
+  const baseUrlField = useDebouncedText(config.baseUrl, (e) => {
+    void update({ baseUrl: e.target.value });
+    setTestResult(null);
+  });
+  const apiKeyField = useDebouncedText(config.apiKey, (e) => {
+    void update({ apiKey: e.target.value });
+    setTestResult(null);
+  });
+  const modelField = useDebouncedText(modelInput, (e) => {
+    setModelInput(e.target.value);
+    void update({ model: e.target.value });
+    setTestResult(null);
+  });
+  const addressField = useDebouncedText(config.addressName ?? '', (e) => {
+    void update({ addressName: e.target.value });
+  });
+  const headersField = useDebouncedText(config.customHeaders ?? '', (e) => {
+    const text = e.target.value;
+    setHeaderErrors(parseCustomHeaders(text).errors);
+    void update({ customHeaders: text });
+  });
 
   // 载入长期记忆与跨窗口同步监听
   useEffect(() => {
@@ -606,7 +635,7 @@ export function ConfigForm() {
   return (
     <div className="space-y-5">
       {needsSetup && !settingsQuery && (
-        <div className="mk-pane mk-pane-hero animate-fade-in rounded-xl p-4">
+        <div className="rounded-lg border border-accent/25 bg-accent-muted/50 p-4">
           <div className="flex items-start gap-3">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.35)]">
               <Sparkles className="h-3.5 w-3.5" />
@@ -726,13 +755,14 @@ export function ConfigForm() {
           >
             <Input
               id="base-url"
-              value={config.baseUrl}
-              onChange={(e) => {
-                void update({ baseUrl: e.target.value });
-                setTestResult(null);
-              }}
+              value={baseUrlField.value}
+              onChange={baseUrlField.onChange}
+              onBlur={baseUrlField.flush}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void runTest();
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  baseUrlField.flush();
+                  void runTest();
+                }
               }}
               placeholder={preset?.baseUrl || 'api.example.com/v1（可省略 https://）'}
               spellCheck={false}
@@ -751,10 +781,14 @@ export function ConfigForm() {
                 <Input
                   id="api-key"
                   type={showKey ? 'text' : 'password'}
-                  value={config.apiKey}
-                  onChange={(e) => {
-                    void update({ apiKey: e.target.value });
-                    setTestResult(null);
+                  value={apiKeyField.value}
+                  onChange={apiKeyField.onChange}
+                  onBlur={apiKeyField.flush}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      apiKeyField.flush();
+                      void runTest();
+                    }
                   }}
                   placeholder="sk-…"
                   spellCheck={false}
@@ -798,14 +832,14 @@ export function ConfigForm() {
             <Input
               id="model"
               list="model-suggestions"
-              value={modelInput}
-              onChange={(e) => {
-                setModelInput(e.target.value);
-                void update({ model: e.target.value });
-                setTestResult(null);
-              }}
+              value={modelField.value}
+              onChange={modelField.onChange}
+              onBlur={modelField.flush}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void runTest();
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  modelField.flush();
+                  void runTest();
+                }
               }}
               placeholder={preset?.defaultModel || '输入模型名称'}
               spellCheck={false}
@@ -1030,17 +1064,16 @@ export function ConfigForm() {
             <Textarea
               id="custom-headers"
               rows={2}
-              value={headersInput}
+              value={headersField.value}
               spellCheck={false}
               placeholder={'# 例：X-Api-Key: abc123\n# 例：x-opencode-session: my-stable-id'}
               onChange={(e) => {
-                const text = e.target.value;
-                setHeadersInput(text);
+                headersField.onChange(e);
                 // 就地校验：非法行当场报出来，别等到请求 400 才让用户猜
-                setHeaderErrors(parseCustomHeaders(text).errors);
-                void update({ customHeaders: text });
+                setHeaderErrors(parseCustomHeaders(e.target.value).errors);
               }}
-              onBlur={() => setHeaderErrors(parseCustomHeaders(headersInput).errors)}
+              // 就地校验在 onChange 里已经做了；失焦时先把待写入的值落库
+              onBlur={headersField.flush}
             />
             {headerErrors.length > 0 && (
               <ul role="alert" className="mt-1.5 space-y-0.5 text-2xs leading-4 text-destructive">
@@ -1308,13 +1341,13 @@ export function ConfigForm() {
               </p>
             ) : (
               <>
-                <ul className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
-                  {memories.map((m) => (
+                <ul className="space-y-px" data-testid="memory-list">
+                  {memories.slice(0, memoryVisible).map((m) => (
                     <li
                       key={m.id}
                       className={cn(
-                        'group flex items-start gap-2.5 rounded-lg border border-border px-3 py-2 transition-colors',
-                        m.enabled ? 'bg-card' : 'bg-muted/40 opacity-70',
+                        'group flex items-start gap-2.5 border-b border-border/60 px-1 py-2 last:border-b-0',
+                        m.enabled ? '' : 'opacity-70',
                       )}
                     >
                       <Checkbox
@@ -1341,14 +1374,27 @@ export function ConfigForm() {
                         aria-label="删除这条记忆"
                         title="删除这条记忆"
                         onClick={() => void removeMemory(m.id)}
-                        className="shrink-0 rounded-xs p-1 text-muted-foreground/50 opacity-0 transition-all group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100"
+                        className="shrink-0 rounded-xs p-1 text-muted-foreground/50 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </li>
                   ))}
                 </ul>
-                <div className="mt-2 flex justify-end">
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-2xs text-muted-foreground">
+                    显示 {Math.min(memoryVisible, memories.length)} / {memories.length} 条
+                  </span>
+                  {memoryVisible < memories.length && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-2xs"
+                      onClick={() => setMemoryVisible((n) => n + 40)}
+                    >
+                      再显示 40 条
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -1382,8 +1428,9 @@ export function ConfigForm() {
           >
             <Input
               id="address-name"
-              value={config.addressName ?? ''}
-              onChange={(e) => void update({ addressName: e.target.value })}
+              value={addressField.value}
+              onChange={addressField.onChange}
+              onBlur={addressField.flush}
               placeholder="例如：小明"
               maxLength={16}
               spellCheck={false}

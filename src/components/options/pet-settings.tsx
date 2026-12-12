@@ -18,7 +18,13 @@ import type { PetState } from '@/lib/pet/mood';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-/** 预览用的心情轮播：让用户一眼看到"它会变脸"，而不是一个静止图标 */
+/**
+ * 预览用的心情轮播：让用户一眼看到"它会变脸"，而不是一个静止图标。
+ *
+ * 但它只在**鼠标进入预览区**时才跑：旧版打开设置页就每 2.2 秒换一次表情，
+ * 每次换表情都要启动一个 SVG 弹簧 ticker 逐帧重绘——用户只是来看一眼设置，
+ * 页面却一直在后台烧 CPU。现在静止时停在 idle，hover 才轮播，离开立刻停。
+ */
 const PREVIEW_STATES: PetState[] = ['idle', 'happy', 'thinking', 'working', 'worried', 'sleeping'];
 const PREVIEW_INTERVAL_MS = 2_200;
 
@@ -31,19 +37,20 @@ export function PetSettingsSection() {
   const update = usePetStore((s) => s.update);
 
   const [previewIdx, setPreviewIdx] = useState(0);
+  const [previewLive, setPreviewLive] = useState(false);
 
   useEffect(() => {
     void usePetStore.getState().load();
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !previewLive) return;
     const timer = window.setInterval(
       () => setPreviewIdx((i) => (i + 1) % PREVIEW_STATES.length),
       PREVIEW_INTERVAL_MS,
     );
     return () => window.clearInterval(timer);
-  }, [enabled]);
+  }, [enabled, previewLive]);
 
   return (
     <SettingsSection
@@ -65,13 +72,19 @@ export function PetSettingsSection() {
       >
         <div className="flex items-center gap-4">
           <div
+            data-pet-preview="true"
+            onPointerEnter={() => setPreviewLive(true)}
+            onPointerLeave={() => {
+              setPreviewLive(false);
+              setPreviewIdx(0);
+            }}
             className={cn(
               'pet-shell flex h-[92px] w-[92px] shrink-0 items-center justify-center rounded-xl border border-border bg-muted/40',
               !enabled && 'opacity-40 grayscale',
             )}
           >
             <PetAvatar
-              state={enabled ? PREVIEW_STATES[previewIdx] ?? 'idle' : 'sleeping'}
+              state={enabled ? (previewLive ? PREVIEW_STATES[previewIdx] ?? 'idle' : 'idle') : 'sleeping'}
               size={64}
               follow={false}
               decorative

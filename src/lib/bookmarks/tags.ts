@@ -50,6 +50,27 @@ export function addTags(existing: readonly string[], additions: readonly string[
   return normalizeTagList([...existing, ...additions]);
 }
 
+/**
+ * 校验向单个书签追加一个新标签：把「空输入 / 重复 / 达到上限」明确分开。
+ * 旧实现直接比较 addTags 前后长度：已有标签时输入空白或达到上限都会误报「已经有这个标签了」。
+ */
+export function validateTagAddition(
+  existing: readonly string[],
+  raw: string,
+  limit = MAX_TAGS_PER_BOOKMARK,
+): { ok: true; next: string[] } | { ok: false; error: string } {
+  const tag = normalizeTag(raw);
+  if (!tag) return { ok: false, error: '标签不能为空' };
+  const key = tag.toLowerCase();
+  if (existing.some((t) => t.toLowerCase() === key)) {
+    return { ok: false, error: '已经有这个标签了' };
+  }
+  if (existing.length >= limit) {
+    return { ok: false, error: `每个书签最多 ${limit} 个标签` };
+  }
+  return { ok: true, next: addTags(existing, [tag]) };
+}
+
 /** 全部标签及出现次数，按次数降序、同次数按名称排序 */
 export function collectTagCounts(map: TagMap): { tag: string; count: number }[] {
   const counts = new Map<string, number>();

@@ -327,14 +327,6 @@ export function Workspace({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen((v) => !v);
-        return;
-      }
-      // ?：快捷键速查（输入框内不劫持，因为问号本身是合法输入）
-      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const el = e.target as HTMLElement | null;
-        if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
-        e.preventDefault();
-        setShortcutsOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);

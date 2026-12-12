@@ -416,6 +416,44 @@ export function initBookmarkListeners(): () => void {
   };
 }
 
+/**
+ * 建立「节点 id → 节点」的一次性 O(N) 索引（保持 DFS 遍历顺序）。
+ *
+ * 中栏列表的多选（Ctrl+A）、标签视图、语义补充如果逐个调用 `findNode(roots, id)`，
+ * 复杂度会退化为 O(N×M)（5000 条库下全选 1000 条 = 500 万次节点访问）。
+ * 建一次索引即可把所有查找降到 O(1)。
+ */
+export function buildNodeMap(nodes: readonly BNode[]): Map<string, BNode> {
+  const map = new Map<string, BNode>();
+  const walk = (ns: readonly BNode[]) => {
+    for (const n of ns) {
+      map.set(n.id, n);
+      if (n.children) walk(n.children);
+    }
+  };
+  walk(nodes);
+  return map;
+}
+
+/**
+ * 建立「节点 id → 完整标题路径（如 书签栏 / 技术）」的一次性 O(N) 索引。
+ * 搜索结果每行都要显示来源文件夹路径；逐行调 `findNode` + `resolveTitlePath` 是 O(N×结果数)，
+ * 改成预建映射后每次渲染每行 O(1)。
+ */
+export function buildTitlePathMap(nodes: readonly BNode[]): Map<string, string> {
+  const map = new Map<string, string>();
+  const walk = (ns: readonly BNode[], prefix: string) => {
+    for (const n of ns) {
+      const title = n.title || '(未命名)';
+      const path = prefix ? `${prefix} / ${title}` : title;
+      map.set(n.id, path);
+      if (n.children) walk(n.children, path);
+    }
+  };
+  walk(nodes, '');
+  return map;
+}
+
 /** 在树中查找节点（id → 节点） */
 export function findNode(nodes: BNode[], id: string): BNode | null {
   for (const n of nodes) {

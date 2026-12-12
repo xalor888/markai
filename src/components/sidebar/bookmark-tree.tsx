@@ -40,6 +40,7 @@ import {
   type SidebarSort,
 } from '@/lib/sidebar/prefs';
 import { rootKindOf, type RootKind } from '@/lib/sidebar/roots';
+import { flattenVisibleTree, resolveTreeRenderLimit, type VisibleTreeNode } from '@/lib/sidebar/tree-filter';
 
 /**
  * 树一次最多渲染多少行。
@@ -69,12 +70,6 @@ import { Separator } from '@/components/ui/separator';
 import { ORGANIZE_LABEL } from '@/lib/ui/labels';
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
-
-/** 扁平化可见节点（含深度），键盘导航用 */
-interface VisibleNode {
-  node: BNode;
-  depth: number;
-}
 
 /**
  * 书签树（左栏）：展开/折叠、选中、右键菜单。
@@ -146,36 +141,28 @@ export function BookmarkTree({ className, collapsible = false }: { className?: s
    */
   const displayRoots = useMemo(() => sortTree(roots, sort), [roots, sort]);
 
-  // 「在树中显示」：滚动到目标节点、同步键盘高亮并聚焦容器，随后清空标记
+  // 可见节点展平；过滤模式下：匹配节点（标题或 URL，含祖先链）自动展开，非匹配分支剪枝
+  const visible = useMemo<VisibleTreeNode[]>(
+    () => flattenVisibleTree(displayRoots, expandedIds, filter),
+    [displayRoots, expandedIds, filter],
+  );
+
+  // 「在树中显示」：清过滤后再滚到目标节点、同步键盘高亮并聚焦容器，随后清空标记。
+  // 注意：若此时仍有过滤词，先清空过滤词并等下一轮渲染把目标节点挂回 DOM 后再滚动；
+  // 此前在 setFilter('') 同一轮里立刻 querySelector，目标不在 DOM 里导致静默不滚动。
   useEffect(() => {
     if (!revealId) return;
-    // 过滤词可能隐藏目标节点，定位时先清除过滤
-    if (filter) setFilter('');
-    listRef.current?.querySelector<HTMLElement>(`[data-node-id="${revealId}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (filter) {
+      setFilter('');
+      return;
+    }
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-node-id="${revealId}"]`);
+    el?.scrollIntoView({ block: 'nearest' });
     setActiveId(revealId);
     listRef.current?.focus({ preventScroll: true });
     useBookmarkStore.setState({ revealId: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revealId]);
-
-  // 可见节点展平；过滤模式下：匹配节点（含祖先链）自动展开，非匹配分支剪枝
-  const visible = useMemo<VisibleNode[]>(() => {
-    const q = filter.trim().toLowerCase();
-    const out: VisibleNode[] = [];
-    const walk = (nodes: BNode[], depth: number, chainMatched: boolean) => {
-      for (const n of nodes) {
-        const selfMatch = !!q && (n.title || '').toLowerCase().includes(q);
-        const keep = chainMatched || selfMatch;
-        if (q && !keep) continue;
-        out.push({ node: n, depth });
-        if (!n.url && (q ? keep : expandedIds.includes(n.id))) {
-          walk(n.children ?? [], depth + 1, keep);
-        }
-      }
-    };
-    walk(displayRoots, 0, false);
-    return out;
-  }, [displayRoots, expandedIds, filter]);
+  }, [revealId, filter, visible]);
 
   /*
    * 渲染上限：树不是虚拟列表，`visible` 有多少行就挂多少个 DOM 节点。
@@ -197,7 +184,11 @@ export function BookmarkTree({ className, collapsible = false }: { className?: s
   useEffect(() => {
     setRenderLimit(TREE_RENDER_LIMIT);
   }, [expandedIds, filter]);
-  const shown = filtering ? visible : visible.slice(0, renderLimit);
+  // 定位或键盘导航（End / PageDown）走到帽外时，在当前渲染直接扩展到覆盖目标行
+  const effectiveRenderLimit = filtering
+    ? visible.length
+    : resolveTreeRenderLimit(visible, renderLimit, TREE_RENDER_LIMIT, [revealId, activeId]);
+  const shown = filtering ? visible : visible.slice(0, effectiveRenderLimit);
   const hiddenCount = visible.length - shown.length;
 
   // 高亮项滚动到可视区
@@ -804,7 +795,10 @@ const TreeRow = memo(function TreeRow({
       )}
       {isFolder ? (
         <ChevronRight
-          className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150', expanded && 'rotate-90')}
+          className={cn(
+            'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+            (expanded || Boolean(filter.trim())) && 'rotate-90',
+          )}
         />
       ) : (
         <span className="w-3.5 shrink-0" />
@@ -823,18 +817,21 @@ const TreeRow = memo(function TreeRow({
       </span>
       {/* 文件夹旁标出直接子项数：省得逐层点进去才知道规模。
           只数直接子项（O(1)），不做递归——递归会让整棵树在每次渲染时变慢。 */}
-      {isFolder && (node.children?.length ?? 0) > 0 && (
-        <span
-          className={cn(
-            'ml-auto shrink-0 rounded-md px-1.5 py-px text-2xs tabular-nums',
-            selected ? 'bg-card/70 text-accent' : 'bg-muted text-muted-foreground/70',
-          )}
-          aria-label={depth === 0 ? `共 ${countBookmarks(node.children)} 条书签` : `${node.children!.length} 项`}
-          title={depth === 0 ? '该根下的全部书签（含子文件夹）' : `${node.children!.length} 个直接子项`}
-        >
-          {depth === 0 ? countBookmarks(node.children) : node.children!.length}
-        </span>
-      )}
+      {isFolder && (node.children?.length ?? 0) > 0 && (() => {
+        const badgeCount = depth === 0 ? countBookmarks(node.children) : node.children!.length;
+        return (
+          <span
+            className={cn(
+              'ml-auto shrink-0 rounded-md px-1.5 py-px text-2xs tabular-nums',
+              selected ? 'bg-card/70 text-accent' : 'bg-muted text-muted-foreground/70',
+            )}
+            aria-label={depth === 0 ? `共 ${badgeCount} 条书签` : `${badgeCount} 项`}
+            title={depth === 0 ? '该根下的全部书签（含子文件夹）' : `${badgeCount} 个直接子项`}
+          >
+            {badgeCount}
+          </span>
+        );
+      })()}
     </div>
   );
 });

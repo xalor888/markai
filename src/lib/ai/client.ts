@@ -147,6 +147,18 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** 超时提示文案（纯函数，可单测）：区分"一直没响应（含推理长思考）"与"回复中途断了" */
+export function formatTimeoutMessage(received: boolean, firstMs: number, idleMs: number): string {
+  if (received) {
+    return `AI 回复在传输过程中中断（超过 ${Math.round(idleMs / 1000)} 秒没有新数据）。`;
+  }
+  if (firstMs >= 240_000) {
+    // firstMs 单位是毫秒；旧实现误除以 60，把 8 分钟（480_000ms）报成了「8000 分钟」
+    return `模型已经思考了 ${Math.round(firstMs / 60_000)} 分钟，仍然没有输出。可以继续等待，或停止后重试。`;
+  }
+  return `AI 服务在 ${Math.round(firstMs / 1000)} 秒内没有任何响应。可能是模型仍在思考，也可能是连接挂了；请手动重试。`;
+}
+
 /**
  * 活动式看门狗。
  *
@@ -198,11 +210,7 @@ class ActivityWatchdog {
 
   /** 超时文案：区分"一直没响应"与"回复中途断了" */
   timeoutMessage(): string {
-    return this.received
-      ? `AI 回复在传输过程中中断（超过 ${Math.round(this.idleMs / 1000)} 秒没有新数据）。`
-      : this.firstMs >= 240_000
-        ? `模型已经思考了 ${Math.round(this.firstMs / 60)} 分钟，仍然没有输出。可以继续等待，或停止后重试。`
-        : `AI 服务在 ${Math.round(this.firstMs / 1000)} 秒内没有任何响应。可能是模型仍在思考，也可能是连接挂了；请手动重试。`;
+    return formatTimeoutMessage(this.received, this.firstMs, this.idleMs);
   }
 }
 

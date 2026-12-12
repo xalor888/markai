@@ -10,6 +10,7 @@ import { MovePicker } from '@/components/bookmark-list/move-picker';
 import { TagsDialog } from '@/components/bookmark-list/tags-dialog';
 import { RemoveTagsDialog } from '@/components/bookmark-list/remove-tags-dialog';
 import { isSavableUrl, prefillFromTab } from '@/lib/bookmarks/save-tab';
+import { ancestorChainOf, resolveFallbackFolderAfterDelete } from '@/lib/bookmarks/delete-fallback';
 
 /**
  * 书签管理对话框（新建文件夹 / 新建书签 / 重命名 / 删除），
@@ -191,10 +192,13 @@ export function BookmarkDialogs() {
       return;
     }
     try {
+      // 删除前先记录当前查看的文件夹及其祖先链：loadTree() 会把失效的 selectedFolderId 直接重置成书签栏，
+      // 不提前快照就无法在删掉子文件夹后回到最近的存活父目录。
+      const beforeState = useBookmarkStore.getState();
+      const prevViewingId = beforeState.selectedFolderId;
+      const prevAncestors = ancestorChainOf(beforeState.roots, prevViewingId);
       // 删除成功的项才收集（文件夹含子树），失败项保留在多选中
       const removed = new Set<string>();
-      // 每个被删文件夹记录其父级：当前查看的文件夹落在哪个被删子树里，就回退到对应父级
-      const parentOf: { folderId: string; parentId: string | null }[] = [];
       const collect = (n: chrome.bookmarks.BookmarkTreeNode) => {
         removed.add(n.id);
         for (const c of n.children ?? []) collect(c);
@@ -205,10 +209,7 @@ export function BookmarkDialogs() {
         if (useBookmarkStore.getState().roots.some((r) => r.id === id)) continue; // 根文件夹跳过
         try {
           if (n.url) await chrome.bookmarks.remove(id);
-          else {
-            await chrome.bookmarks.removeTree(id);
-            parentOf.push({ folderId: id, parentId: n.parentId ?? null });
-          }
+          else await chrome.bookmarks.removeTree(id);
           okCount++;
           collect(n);
         } catch {
@@ -232,20 +233,13 @@ export function BookmarkDialogs() {
       }
       closeDialog();
       await loadTree();
-      // 当前查看的文件夹若被删（或其子树被删），回退到对应被删文件夹的父级
-      const st = useBookmarkStore.getState();
-      const viewingId = st.selectedFolderId;
-      if (viewingId && !findNode(st.roots, viewingId)) {
-        // 找到包含被删文件夹的最深一层（selectedFolderId 所在子树）
-        const hit = [...parentOf].reverse().find((p) => {
-          const f = findNode(st.roots, p.folderId);
-          return f && (f.id === viewingId || findNode(f.children ?? [], viewingId));
-        });
-        const fallback = hit?.parentId ?? null;
-        useBookmarkStore.setState({
-          selectedFolderId:
-            fallback && findNode(st.roots, fallback) ? fallback : st.roots[0]?.id ?? null,
-        });
+      // 若删除前正在查看的文件夹（或其祖先）已被删，回退到最近的存活父目录
+      if (prevViewingId && removed.has(prevViewingId)) {
+        const st = useBookmarkStore.getState();
+        const fallback = resolveFallbackFolderAfterDelete(prevViewingId, prevAncestors, st.roots);
+        if (fallback !== st.selectedFolderId) {
+          useBookmarkStore.setState({ selectedFolderId: fallback });
+        }
       }
     } catch (e) {
       pushToast('批量删除失败', { description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
@@ -300,6 +294,9 @@ export function BookmarkDialogs() {
     }
     setBusy(true);
     try {
+      const beforeState = useBookmarkStore.getState();
+      const prevViewingId = beforeState.selectedFolderId;
+      const prevAncestors = ancestorChainOf(beforeState.roots, prevViewingId);
       if (node.url) await chrome.bookmarks.remove(node.id);
       else await chrome.bookmarks.removeTree(node.id);
       // 清理多选中可能残留的被删节点（含子树）
@@ -315,10 +312,13 @@ export function BookmarkDialogs() {
       pushToast('已删除', { variant: 'success' });
       closeDialog();
       await loadTree();
-      // 若当前查看的文件夹正是被删节点（或其子树节点），回退到父文件夹，避免悬空
-      const st = useBookmarkStore.getState();
-      if (st.selectedFolderId && !findNode(st.roots, st.selectedFolderId)) {
-        useBookmarkStore.setState({ selectedFolderId: node.parentId ?? st.roots[0]?.id ?? null });
+      // 若删除前正在查看的文件夹正是被删节点（或其子树节点），回退到最近的存活父文件夹
+      if (prevViewingId && removed.has(prevViewingId)) {
+        const st = useBookmarkStore.getState();
+        const fallback = resolveFallbackFolderAfterDelete(prevViewingId, prevAncestors, st.roots);
+        if (fallback !== st.selectedFolderId) {
+          useBookmarkStore.setState({ selectedFolderId: fallback });
+        }
       }
     } catch (e) {
       pushToast('删除失败', { description: e instanceof Error ? e.message : String(e), variant: 'destructive' });

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ArrowUp, Clock, ExternalLink, LocateFixed, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Clock, ExternalLink, LocateFixed, Search } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useBookmarkStore } from '@/stores/bookmarkStore';
 import {
@@ -9,18 +9,17 @@ import {
   groupByDomain,
   pageGroups,
   sortTimeline,
+  timelineDisplayTime,
   uniqueUrls,
   type TimelineItem,
   type TimelineOrder,
   type TimelineRange,
 } from '@/lib/bookmarks/timeline';
 import { formatRelativeTime, getHost } from '@/lib/format';
-import { openUrl } from '@/lib/open-url';
+import { openUrl, openUrls } from '@/lib/open-url';
 import { cn } from '@/lib/utils';
 import { Favicon } from '@/components/common/favicon';
-import { openUrls } from '@/lib/open-url';
 import { pushToast } from '@/lib/toast';
-import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 
 /** 首屏渲染条数 / 每次加载增量：大库（数千条）下避免一次性挂满 DOM */
@@ -49,13 +48,18 @@ export function TimelinePanel({ className }: { className?: string }) {
   const [groupBy, setGroupBy] = useState<'day' | 'domain'>('day');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
+
+  // 「最近打开」按 dateLastUsed 过滤和分组，收藏排序按 dateAdded，保证范围/组头/行内时间三处同口径
+  const timeOf = useCallback(
+    (item: TimelineItem) => (order === 'recent' ? item.dateLastUsed || 0 : item.dateAdded || 0),
+    [order],
+  );
 
   // 整棵树只在 roots 变化时重新展平（展开/折叠等 UI 状态不会触发重算）
   const all = useMemo(() => flattenBookmarks(roots), [roots]);
   const filtered = useMemo(() => filterTimeline(all, query), [all, query]);
   const sorted = useMemo(() => sortTimeline(filtered, order), [filtered, order]);
-  const ranged = useMemo(() => filterTimelineByRange(sorted, range), [sorted, range]);
+  const ranged = useMemo(() => filterTimelineByRange(sorted, range, Date.now(), timeOf), [sorted, range, timeOf]);
 
   // 过滤 / 排序 / 时间范围变化后回到首屏，避免用户看到的是上一份结果的中段
   useEffect(() => {
@@ -67,12 +71,8 @@ export function TimelinePanel({ className }: { className?: string }) {
   // 先切再分只能看到本页条目，组头会写成页大小（100 条的今天显示「今天 80 条」）。
   const grouped = useMemo(() => {
     if (groupBy === 'domain') return groupByDomain(ranged);
-    return groupByDay(
-      ranged,
-      Date.now(),
-      order === 'recent' ? (item) => item.dateLastUsed || 0 : (item) => item.dateAdded || 0,
-    );
-  }, [ranged, groupBy, order]);
+    return groupByDay(ranged, Date.now(), timeOf);
+  }, [ranged, groupBy, timeOf]);
   const groups = useMemo(() => pageGroups(grouped, limit), [grouped, limit]);
   /** 本页实际渲染的条数（组头显示的是 group.total，两者在分页时并不相等） */
   const shown = useMemo(() => groups.reduce((n, g) => n + g.items.length, 0), [groups]);
@@ -219,7 +219,30 @@ export function TimelinePanel({ className }: { className?: string }) {
           </div>
         ) : ranged.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-5 text-center">
-            {query.trim() ? (
+            {query.trim() && sorted.length > 0 && range !== 'all' ? (
+              <>
+                <Search className="h-5 w-5 text-muted-foreground/40" />
+                <p className="text-xs text-muted-foreground">
+                  这个时间段没有匹配「{query.trim()}」的书签（全部时间共 {sorted.length} 条）
+                </p>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setRange('all')}
+                    className="text-2xs text-accent hover:underline"
+                  >
+                    查看全部时间
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => useBookmarkStore.getState().setSearchQuery('')}
+                    className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    清除过滤
+                  </button>
+                </div>
+              </>
+            ) : query.trim() ? (
               <>
                 <Search className="h-5 w-5 text-muted-foreground/40" />
                 <p className="text-xs text-muted-foreground">没有匹配「{query.trim()}」的书签</p>
@@ -234,7 +257,9 @@ export function TimelinePanel({ className }: { className?: string }) {
             ) : (
               <>
                 <Clock className="h-5 w-5 text-muted-foreground/40" />
-                <p className="text-xs text-muted-foreground">这个时间段还没有收藏</p>
+                <p className="text-xs text-muted-foreground">
+                  {order === 'recent' ? '这个时间段还没有打开记录' : '这个时间段还没有收藏'}
+                </p>
                 <button
                   type="button"
                   onClick={() => setRange('all')}
@@ -245,20 +270,12 @@ export function TimelinePanel({ className }: { className?: string }) {
               </>
             )}
           </div>
-        ) : sorted.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-5 text-center">
-            <Search className="h-5 w-5 text-muted-foreground/40" />
-            <p className="text-xs text-muted-foreground">没有匹配「{query.trim()}」的书签</p>
-            <button type="button" onClick={() => useBookmarkStore.getState().setSearchQuery('')} className="text-2xs text-accent hover:underline">
-              清除过滤
-            </button>
-          </div>
         ) : (
           <>
             {groups.map((group) => (
               <section key={group.key} className="mb-2">
-                {/* 日期吸顶：长列表滚动时始终知道自己在哪一天 */}
-                <h3 className="sticky top-0 z-10 -mx-2 flex items-center gap-2 bg-background/95 px-3 py-1.5 text-2xs font-medium text-muted-foreground backdrop-blur-sm">
+                {/* 日期吸顶：长列表滚动时始终知道自己在哪一天；纯色底避免滚动合成层模糊开销 */}
+                <h3 className="sticky top-0 z-10 -mx-2 flex items-center gap-2 bg-background px-3 py-1.5 text-2xs font-medium text-muted-foreground">
                   <span>{group.label}</span>
                   {/* 分页时本组可能只渲染了一部分，条数必须读 total（当天真实条数） */}
                   <span className="text-muted-foreground/50">{group.total} 条</span>
@@ -287,7 +304,7 @@ export function TimelinePanel({ className }: { className?: string }) {
                   )}
                 </h3>
                 {group.items.map((item) => (
-                  <TimelineRow key={item.id} item={item} onOpen={openRow} onContextMenu={contextRow} />
+                  <TimelineRow key={item.id} item={item} order={order} onOpen={openRow} onContextMenu={contextRow} />
                 ))}
               </section>
             ))}
@@ -312,14 +329,17 @@ export function TimelinePanel({ className }: { className?: string }) {
 /** 单行（memo：滚动加载更多时旧行不重渲染） */
 const TimelineRow = memo(function TimelineRow({
   item,
+  order,
   onOpen,
   onContextMenu,
 }: {
   item: TimelineItem;
+  order: TimelineOrder;
   onOpen: (item: TimelineItem) => void;
   onContextMenu: (e: MouseEvent, id: string) => void;
 }) {
   const host = getHost(item.url);
+  const displayTime = timelineDisplayTime(item, order);
   return (
     <div
       role="listitem"
@@ -347,9 +367,9 @@ const TimelineRow = memo(function TimelineRow({
       </div>
       <span
         className="shrink-0 text-2xs tabular-nums text-muted-foreground/60"
-        title={item.dateAdded ? `收藏于 ${formatRelativeTime(item.dateAdded)}` : '收藏时间未知'}
+        title={displayTime.ms ? `${displayTime.prefix} ${formatRelativeTime(displayTime.ms)}` : displayTime.unknownLabel}
       >
-        {clockOf(item.dateAdded)}
+        {clockOf(displayTime.ms)}
       </span>
       <button
         type="button"

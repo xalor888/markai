@@ -202,13 +202,20 @@ function scheduleStreamPersist(): void {
   }, STREAM_PERSIST_MS);
 }
 
-/** 立即落盘（页面要卸载时用）：清掉待触发的定时器，直接写一次 */
+/**
+ * 立即落盘（页面切后台 / 卸载前用）：
+ * 1. 先冲刷 16ms 批处理缓冲区的文本/思考增量，避免临走丢掉最后一段输出；
+ * 2. 必须走合并落盘（force=false）而不是强制覆盖（force=true）：
+ *    force=true 会跳过当前会话的远端合并，空闲窗口切标签页时会把另一窗口刚聊的新消息整段抹掉；
+ *    合并模式下，正在流式输出的窗口仍凭更高 messageWeight 胜出，空闲窗口则安全并入远端消息。
+ */
 export function flushStreamPersist(): void {
   if (persistTimer) {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  void useAIStore.getState()._persist(true);
+  flushDeltaNow((fn) => useAIStore.setState(fn));
+  void useAIStore.getState()._persist(false);
 }
 
 /** 跨窗口同步标记：本窗口写入 storage 时置位，onChanged 据此跳过自身 */

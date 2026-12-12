@@ -3,7 +3,7 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type
 import { useAIStore } from '@/stores/aiStore';
 import { useConfigStore } from '@/stores/configStore';
 import { buildOrganizePrompt } from '@/lib/ai/organize-prompt';
-import { useBookmarkStore, copyNodeDeep, findNode, buildFolderChildCounts, resolveTitlePath, type TreeContextMenu } from '@/stores/bookmarkStore';
+import { useBookmarkStore, copyNodeDeep, findNode, buildFolderChildCounts, buildNodeMap, buildTitlePathMap, resolveTitlePath, type TreeContextMenu } from '@/stores/bookmarkStore';
 import { useUIStore } from '@/stores/uiStore';
 import { copyText } from '@/lib/clipboard';
 import { formatRelativeTime, getHost } from '@/lib/format';
@@ -131,16 +131,15 @@ export function BookmarkList({ className, compact = false }: { className?: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFolderId, query]);
 
-  /** 概览 → 全部列表 */
+  /** 概览 → 全部列表（selectedFolderId=null 时直接展示全部根文件夹，不再落入空态） */
   const showLibraryList = () => {
     setOverview(false);
     useBookmarkStore.getState().selectFolder(null);
   };
-  /** 概览 → 按添加时间看整个库（"今天新增"点进来必须有东西） */
+  /** 概览 → 时间线（"今天新增 / 看看本周新增"直接看到全库最新收藏，不再因未选文件夹落入空态） */
   const showToday = () => {
     setOverview(false);
-    useBookmarkStore.getState().selectFolder(null);
-    setSortBy('dateAdded');
+    setSortBy('time');
   };
 
   /*
@@ -304,19 +303,22 @@ export function BookmarkList({ className, compact = false }: { className?: strin
     if (!activeTag) return;
     if (!tagCounts.some((t) => t.tag === activeTag.toLowerCase())) setActiveTag(null);
   }, [activeTag, tagCounts]);
+  // 一次 O(N) 预建索引，避免标签筛选 / Ctrl+A 多选 / 搜索路径展示退化成 O(N×M)
+  const nodeMap = useMemo(() => buildNodeMap(roots), [roots]);
+  const titlePathMap = useMemo(() => buildTitlePathMap(roots), [roots]);
+
   const effectiveTag = hashTag || activeTag;
   const taggedNodes = useMemo(() => {
     if (!effectiveTag) return null;
     const ids = idsForTag(tagMap, effectiveTag);
     if (ids.size === 0) return [];
     const out: NonNullable<typeof children> = [];
-    for (const item of flattenBookmarks(roots)) {
-      if (!ids.has(item.id)) continue;
-      const node = findNode(roots, item.id);
-      if (node) out.push(node);
+    // nodeMap 按 DFS 顺序插入，直接遍历即可保持书签树顺序且总耗时 O(N)
+    for (const node of nodeMap.values()) {
+      if (node.url && ids.has(node.id)) out.push(node);
     }
     return out;
-  }, [effectiveTag, tagMap, roots]);
+  }, [effectiveTag, tagMap, nodeMap]);
 
   const browsing = !query.trim();
   /*
@@ -333,7 +335,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
     return overlayExtras
       .filter((hit) => !known.has(hit.id))
       .map((hit) => {
-        const found = findNode(roots, hit.id);
+        const found = nodeMap.get(hit.id);
         return {
           id: hit.id,
           title: hit.title,
@@ -341,12 +343,14 @@ export function BookmarkList({ className, compact = false }: { className?: strin
           ...(found?.parentId ? { parentId: found.parentId } : {}),
         } as BNode;
       });
-  }, [browsing, hashTag, overlayQuery, overlayExtras, query, searchResults, roots]);
+  }, [browsing, hashTag, overlayQuery, overlayExtras, query, searchResults, nodeMap]);
   const semanticIdSet = useMemo(() => new Set(semanticNodes.map((node) => node.id)), [semanticNodes]);
   const rawItems = effectiveTag
     ? taggedNodes
     : browsing
-      ? children
+      ? selectedFolderId
+        ? children
+        : roots
       : searchResults
         ? [...searchResults, ...semanticNodes]
         : null;
@@ -420,8 +424,8 @@ export function BookmarkList({ className, compact = false }: { className?: strin
   const folderCounts = useMemo(() => buildFolderChildCounts(roots), [roots]);
 
   const selectedNodes = useMemo(
-    () => selectedIds.map((id) => findNode(roots, id)).filter((n): n is BNode => !!n),
-    [selectedIds, roots],
+    () => selectedIds.map((id) => nodeMap.get(id)).filter((n): n is BNode => !!n),
+    [selectedIds, nodeMap],
   );
 
   useEffect(() => {
@@ -597,13 +601,24 @@ export function BookmarkList({ className, compact = false }: { className?: strin
           break;
         }
         const n = items[activeIndex >= 0 ? activeIndex : 0];
-        if (n) openDialog({ kind: 'delete', bookmarkId: n.id });
+        if (!n) break;
+        if (roots.some((r) => r.id === n.id)) {
+          e.preventDefault();
+          pushToast('根文件夹不可删除', { variant: 'destructive' });
+          break;
+        }
+        openDialog({ kind: 'delete', bookmarkId: n.id });
         break;
       }
       case 'F2': {
         e.preventDefault();
         const n = items[activeIndex >= 0 ? activeIndex : 0];
-        if (n) openDialog({ kind: 'rename', bookmarkId: n.id });
+        if (!n) break;
+        if (roots.some((r) => r.id === n.id)) {
+          pushToast('根文件夹不可重命名', { variant: 'destructive' });
+          break;
+        }
+        openDialog({ kind: 'rename', bookmarkId: n.id });
         break;
       }
       case 'a':
@@ -1049,7 +1064,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               ) : compact ? (
                 <span className="truncate text-sm font-semibold text-foreground">全部书签</span>
               ) : null}
-              {children && (
+              {(selectedFolderId ? children : roots.length > 0 ? roots : null) && (
                 <span
                   className={cn(
                     'shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground',
@@ -1057,7 +1072,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
                     compact ? 'hidden min-[320px]:inline-flex' : '',
                   )}
                 >
-                  {children.length} 项
+                  {(selectedFolderId ? children!.length : roots.length)} 项
                 </span>
               )}
             </div>
@@ -1264,7 +1279,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               <span className="tabular-nums text-muted-foreground/50">{count}</span>
             </button>
           ))}
-          {activeTag && (
+          {effectiveTag && (
             <button
               type="button"
               onClick={() => {
@@ -1284,7 +1299,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
             title="管理标签（重命名 / 合并 / 删除）"
             className={cn(
               'flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
-              !activeTag && 'ml-auto',
+              !effectiveTag && 'ml-auto',
             )}
           >
             <Settings2 className="h-3 w-3" />
@@ -1413,6 +1428,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
                   dropTarget={dropTarget}
                   query={query}
                   searching={!browsing}
+                  parentPath={!browsing && node.parentId ? (titlePathMap.get(node.parentId) ?? '(已删除)') : undefined}
                   semantic={semanticIdSet.has(node.id)}
                   folderCount={folderCounts[node.id]}
                   {...(tagMap[node.id]?.length
@@ -1714,12 +1730,6 @@ function highlightText(text: string, query: string): ReactNode {
   return parts;
 }
 
-/** 搜索模式下显示来源文件夹路径（文件夹已删则提示） */
-function folderPath(parentId: string): string {
-  const roots = useBookmarkStore.getState().roots;
-  return findNode(roots, parentId) ? resolveTitlePath(roots, parentId) : '(已删除)';
-}
-
 /** 单行书签（memo 优化：书签树刷新/流式渲染时跳过未变化行） */
 const BookmarkRow = memo(function BookmarkRow({
   node,
@@ -1730,6 +1740,7 @@ const BookmarkRow = memo(function BookmarkRow({
   dropTarget,
   query,
   searching,
+  parentPath,
   semantic,
   folderCount,
   tagCount,
@@ -1757,6 +1768,8 @@ const BookmarkRow = memo(function BookmarkRow({
   query: string;
   /** 搜索模式（副文本显示来源文件夹路径） */
   searching: boolean;
+  /** 搜索模式下来源文件夹路径（由父级 titlePathMap O(1) 传入） */
+  parentPath?: string;
   /** 搜索模式下由语义检索补充进来的条目（行内带一个小标记） */
   semantic: boolean;
   /** 该文件夹的真实子项数（由树 store 推导；未取到时不显示，绝不显示假的 0） */
@@ -1932,7 +1945,7 @@ const BookmarkRow = memo(function BookmarkRow({
                     className="text-muted-foreground transition-colors hover:text-accent"
                     title="在树中显示该文件夹"
                   >
-                    {folderPath(node.parentId)}
+                    {parentPath ?? '(已删除)'}
                   </button>
                 ) : (
                   '(根目录)'

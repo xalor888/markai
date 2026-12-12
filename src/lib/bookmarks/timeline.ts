@@ -180,23 +180,39 @@ export function pageGroups(groups: TimelineDayGroup[], limit: number): TimelineD
 export type TimelineRange = 'today' | '7d' | '30d' | 'all';
 
 /**
- * 按收藏时间过滤（纯函数）。
+ * 按时间范围过滤（纯函数）。
  *
  * 口径："今天"= 本地自然日 0 点起；"7 天"= 今天 + 前 6 天；"30 天"= 今天 + 前 29 天。
- * 未知时间（dateAdded 缺失）只在 "all" 里出现——否则一个没有时间戳的书签
- * 会因为"看起来像今天"而被误算进日更统计。
+ * 未知时间（时间戳缺失/0）只在 "all" 里出现——否则没有时间戳的书签会被误算进日更统计。
+ * 默认按收藏时间 `dateAdded` 过滤；「最近打开」排序时传入 `dateLastUsed`，
+ * 避免"三年前收藏、今天刚打开"在「今天 + 最近打开」下被滤掉。
  */
 export function filterTimelineByRange(
   items: readonly TimelineItem[],
   range: TimelineRange,
   now: number = Date.now(),
+  timeOf: (item: TimelineItem) => number = (item) => item.dateAdded || 0,
 ): TimelineItem[] {
   if (range === 'all') return [...items];
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
   const days = range === 'today' ? 1 : range === '7d' ? 7 : 30;
   const since = start.getTime() - (days - 1) * 24 * 60 * 60 * 1000;
-  return items.filter((item) => item.dateAdded > 0 && item.dateAdded >= since);
+  return items.filter((item) => {
+    const t = timeOf(item);
+    return t > 0 && t >= since;
+  });
+}
+
+/** 根据当前时间线排序方式取出行内应展示的时间戳与提示文案 */
+export function timelineDisplayTime(
+  item: TimelineItem,
+  order: TimelineOrder,
+): { ms: number; prefix: string; unknownLabel: string } {
+  if (order === 'recent') {
+    return { ms: item.dateLastUsed || 0, prefix: '上次打开于', unknownLabel: '打开时间未知' };
+  }
+  return { ms: item.dateAdded || 0, prefix: '收藏于', unknownLabel: '收藏时间未知' };
 }
 
 

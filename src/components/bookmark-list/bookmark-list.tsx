@@ -131,16 +131,15 @@ export function BookmarkList({ className, compact = false }: { className?: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFolderId, query]);
 
-  /** 概览 → 全部列表 */
+  /** 概览 → 全部列表（selectedFolderId=null 时直接展示全部根文件夹，不再落入空态） */
   const showLibraryList = () => {
     setOverview(false);
     useBookmarkStore.getState().selectFolder(null);
   };
-  /** 概览 → 按添加时间看整个库（"今天新增"点进来必须有东西） */
+  /** 概览 → 时间线（"今天新增 / 看看本周新增"直接看到全库最新收藏，不再因未选文件夹落入空态） */
   const showToday = () => {
     setOverview(false);
-    useBookmarkStore.getState().selectFolder(null);
-    setSortBy('dateAdded');
+    setSortBy('time');
   };
 
   /*
@@ -346,7 +345,9 @@ export function BookmarkList({ className, compact = false }: { className?: strin
   const rawItems = effectiveTag
     ? taggedNodes
     : browsing
-      ? children
+      ? selectedFolderId
+        ? children
+        : roots
       : searchResults
         ? [...searchResults, ...semanticNodes]
         : null;
@@ -597,13 +598,24 @@ export function BookmarkList({ className, compact = false }: { className?: strin
           break;
         }
         const n = items[activeIndex >= 0 ? activeIndex : 0];
-        if (n) openDialog({ kind: 'delete', bookmarkId: n.id });
+        if (!n) break;
+        if (roots.some((r) => r.id === n.id)) {
+          e.preventDefault();
+          pushToast('根文件夹不可删除', { variant: 'destructive' });
+          break;
+        }
+        openDialog({ kind: 'delete', bookmarkId: n.id });
         break;
       }
       case 'F2': {
         e.preventDefault();
         const n = items[activeIndex >= 0 ? activeIndex : 0];
-        if (n) openDialog({ kind: 'rename', bookmarkId: n.id });
+        if (!n) break;
+        if (roots.some((r) => r.id === n.id)) {
+          pushToast('根文件夹不可重命名', { variant: 'destructive' });
+          break;
+        }
+        openDialog({ kind: 'rename', bookmarkId: n.id });
         break;
       }
       case 'a':
@@ -1049,7 +1061,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
               ) : compact ? (
                 <span className="truncate text-sm font-semibold text-foreground">全部书签</span>
               ) : null}
-              {children && (
+              {(selectedFolderId ? children : roots.length > 0 ? roots : null) && (
                 <span
                   className={cn(
                     'shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground',
@@ -1057,7 +1069,7 @@ export function BookmarkList({ className, compact = false }: { className?: strin
                     compact ? 'hidden min-[320px]:inline-flex' : '',
                   )}
                 >
-                  {children.length} 项
+                  {(selectedFolderId ? children!.length : roots.length)} 项
                 </span>
               )}
             </div>

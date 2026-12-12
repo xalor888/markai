@@ -1,16 +1,18 @@
 /**
- * 语义搜索装配。
+ * 搜索索引装配（本地关键词扩展 + 可选远端语义 Embedding）。
  *
  * 入口挂载时调用一次：先注册检索器（索引没建好也不会让搜索框失效），
  * 再异步建索引。`installSemanticSearch()` 本身不 await——首次建索引要遍历
- * 整棵树并分批向量化，阻塞入口会让侧边栏打开就卡住。
+ * 整棵树并分批处理，阻塞入口会让侧边栏打开就卡住。
  *
- * 装配状态（条数/占用/进度/降级数）通过 `subscribeSemanticStatus`
- * 暴露给设置页；书签增删改用事件驱动增量同步，不重建整库。
+ * 两条路径如实区分：
+ *  · 默认本地路径：384 维确定性特征哈希 + 同义词表（关键词扩展，离线、毫秒级，不理解语义）；
+ *  · 可选远端路径：调用已配置的 OpenAI 兼容 `/embeddings` 服务（真正的语义搜索）；
+ *    任何远端异常/超时都会立刻降级回本地关键词扩展，绝不拖慢或打挂搜索框。
  */
 
 import { registerSemanticSearcher, type SemanticHit, type SemanticSearchOptions } from '@/lib/features/semantic';
-import { resolveConfig } from '@/lib/providers';
+import { normalizeBaseUrl, resolveConfig } from '@/lib/providers';
 import type { AIConfig } from '@/lib/ai/types';
 import {
   SemanticIndex,
@@ -18,18 +20,24 @@ import {
   localEmbedder,
   STORAGE_BUDGET_BYTES,
   type Embedder,
+  type IndexEntry,
 } from './index';
-import { fuseSearch } from './search';
+import { fuseSearch, setActiveSearchMode, type SearchEngineMode } from './search';
 import {
   RemoteEmbedder,
   RemoteEmbedError,
-  DEFAULT_REMOTE_EMBED_MODEL,
+  isLocalEndpoint,
+  resolveRemoteEmbedModel,
+  validateEmbedDimensions,
+  validateEmbedModelName,
   type RemoteEmbedConfig,
 } from './remote-embed';
 import {
   readSemanticSettings,
   writeSemanticSettings,
+  normalizeSemanticSettings,
   SEMANTIC_SETTINGS_KEY,
+  type SemanticSettings,
 } from './settings';
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
@@ -42,6 +50,8 @@ export interface SemanticStatus {
   bytes: number;
   updatedAt: number;
   model: string;
+  dim: number;
+  mode: SearchEngineMode;
   progress: number;
   note?: string;
 }
@@ -54,8 +64,10 @@ const initialStatus: SemanticStatus = {
   bytes: 0,
   updatedAt: 0,
   model: localEmbedder.id,
+  dim: localEmbedder.dim,
+  mode: 'keyword-expansion',
   progress: 0,
-  note: '本地索引尚未建立。',
+  note: '本地关键词扩展索引尚未建立。',
 };
 
 let status: SemanticStatus = { ...initialStatus };
@@ -76,8 +88,13 @@ function setStatus(patch: Partial<SemanticStatus>): void {
   for (const listener of statusListeners) listener({ ...status });
 }
 
+function modeForModel(model: string): SearchEngineMode {
+  return model.startsWith('remote:') ? 'remote-semantic' : 'keyword-expansion';
+}
+
 function statusFromIndex(target: SemanticIndex): SemanticStatus {
   const manifest = target.manifest;
+  const mode = modeForModel(target.modelId);
   return {
     ready: target.ready,
     building: false,
@@ -86,6 +103,8 @@ function statusFromIndex(target: SemanticIndex): SemanticStatus {
     bytes: manifest?.bytes ?? 0,
     updatedAt: manifest?.updatedAt ?? 0,
     model: target.modelId,
+    dim: manifest?.dim ?? 0,
+    mode,
     progress: 1,
     note: undefined,
   };
@@ -102,27 +121,65 @@ async function readTreeRoots(): Promise<BNode[]> {
   return tree[0]?.children ?? [];
 }
 
-async function readRemoteConfig(): Promise<RemoteEmbedConfig | null> {
+async function readRemoteConfig(
+  settings: SemanticSettings,
+): Promise<{ ok: true; config: RemoteEmbedConfig } | { ok: false; reason: string }> {
   try {
     const data = await chrome.storage.local.get('markai.config');
-    const config = resolveConfig((data['markai.config'] as Partial<AIConfig> | undefined) ?? null);
-    if (!config.apiKey.trim() || !config.baseUrl.trim()) return null;
+    const aiConfig = resolveConfig((data['markai.config'] as Partial<AIConfig> | undefined) ?? null);
+    const baseUrl = normalizeBaseUrl(settings.remoteBaseUrl) || aiConfig.baseUrl;
+    const apiKey = aiConfig.apiKey.trim();
+    if (!baseUrl) {
+      return { ok: false, reason: '远端语义搜索未启用：缺少 Base URL，已使用本地关键词扩展。' };
+    }
+    if (!apiKey && !isLocalEndpoint(baseUrl)) {
+      return { ok: false, reason: '远端语义搜索未启用：缺少 API Key，已使用本地关键词扩展。' };
+    }
+    const model = resolveRemoteEmbedModel({
+      model: settings.remoteModel,
+      providerId: aiConfig.providerId,
+    });
+    const modelCheck = validateEmbedModelName(model);
+    if (!modelCheck.ok || !modelCheck.model) {
+      return {
+        ok: false,
+        reason: `远端语义搜索未启用：${modelCheck.ok ? '未指定模型名' : modelCheck.reason}，已使用本地关键词扩展。`,
+      };
+    }
+    const dimCheck = validateEmbedDimensions(settings.remoteDimensions);
+    if (!dimCheck.ok) {
+      return {
+        ok: false,
+        reason: `远端语义搜索未启用：${dimCheck.reason}，已使用本地关键词扩展。`,
+      };
+    }
     return {
-      baseUrl: config.baseUrl,
-      apiKey: config.apiKey,
-      model: DEFAULT_REMOTE_EMBED_MODEL,
+      ok: true,
+      config: {
+        baseUrl,
+        apiKey,
+        providerId: aiConfig.providerId,
+        model: modelCheck.model,
+        ...(dimCheck.dimensions ? { dimensions: dimCheck.dimensions } : {}),
+      },
     };
   } catch {
-    return null;
+    return { ok: false, reason: '读取远端语义配置失败，已使用本地关键词扩展。' };
   }
+}
+
+function configSignature(settings: SemanticSettings, remoteConfig?: RemoteEmbedConfig): string {
+  if (!settings.remoteEmbed || !remoteConfig) return `local:${localEmbedder.id}`;
+  return `remote:${remoteConfig.baseUrl}|${remoteConfig.model ?? ''}|${remoteConfig.dimensions ?? ''}`;
 }
 
 /* ── 索引生命周期 ── */
 
 let index: SemanticIndex | null = null;
 let embedderRef: Embedder = localEmbedder;
+let activeSignature = `local:${localEmbedder.id}`;
 let bootstrapPromise: Promise<void> | null = null;
-/** 构建进行中又收到"必须重建"（切换向量来源）时，等当前轮结束后再跑一轮 */
+/** 构建进行中又收到"必须重建"（切换模式/模型）时，等当前轮结束后再跑一轮 */
 let forceQueued = false;
 let buildAbort: AbortController | null = null;
 let installed = false;
@@ -142,8 +199,10 @@ async function rebuildWith(target: SemanticIndex, roots: BNode[], remote: boolea
   setStatus({
     building: true,
     ready: false,
+    mode: remote ? 'remote-semantic' : 'keyword-expansion',
+    model: target.modelId,
     progress: 0,
-    note: remote ? '正在用远端向量建立索引…' : '正在建立本地索引…',
+    note: remote ? `正在用远端语义模型（${target.modelId.slice('remote:'.length)}）建立索引…` : '正在建立本地关键词扩展索引…',
   });
   try {
     await target.rebuild(roots, {
@@ -153,6 +212,7 @@ async function rebuildWith(target: SemanticIndex, roots: BNode[], remote: boolea
     });
     index = target;
     queryCache.clear();
+    setActiveSearchMode(modeForModel(target.modelId));
     setStatus(statusFromIndex(target));
     return true;
   } catch (error) {
@@ -166,25 +226,41 @@ async function rebuildWith(target: SemanticIndex, roots: BNode[], remote: boolea
   }
 }
 
-async function chooseEmbedder(): Promise<{ embedder: Embedder; remote: boolean; note?: string }> {
+async function chooseEmbedder(): Promise<{
+  embedder: Embedder;
+  remote: boolean;
+  signature: string;
+  note?: string;
+}> {
   const settings = await readSemanticSettings();
-  if (!settings.remoteEmbed) return { embedder: localEmbedder, remote: false };
-  const config = await readRemoteConfig();
-  if (!config) {
+  if (!settings.remoteEmbed) {
     return {
       embedder: localEmbedder,
       remote: false,
-      note: '远端向量未启用：缺少 Base URL 或 API Key，已使用本地向量。',
+      signature: configSignature(settings),
     };
   }
-  const remote = new RemoteEmbedder(config, {
+  const resolved = await readRemoteConfig(settings);
+  if (!resolved.ok) {
+    return {
+      embedder: localEmbedder,
+      remote: false,
+      signature: `local:${localEmbedder.id}`,
+      note: resolved.reason,
+    };
+  }
+  const remote = new RemoteEmbedder(resolved.config, {
     onDisabled: (reason) => {
       // 401/403 立即停用：继续重试只会让每次搜索都多等一个超时
       void writeSemanticSettings({ remoteEmbed: false });
       setStatus({ note: reason });
     },
   });
-  return { embedder: remote, remote: true };
+  return {
+    embedder: remote,
+    remote: true,
+    signature: configSignature(settings, resolved.config),
+  };
 }
 
 async function bootstrap(forceRebuild = false): Promise<void> {
@@ -213,6 +289,8 @@ async function bootstrap(forceRebuild = false): Promise<void> {
           if (await remoteIndex.load()) {
             index = remoteIndex;
             embedderRef = chosen.embedder;
+            activeSignature = chosen.signature;
+            setActiveSearchMode('remote-semantic');
             setStatus(statusFromIndex(remoteIndex));
             void syncIndex();
             return;
@@ -232,9 +310,10 @@ async function bootstrap(forceRebuild = false): Promise<void> {
           const latest = await readSemanticSettings();
           if (latest.remoteEmbed) {
             embedderRef = chosen.embedder;
+            activeSignature = chosen.signature;
             return;
           }
-          setStatus({ note: '已关闭远端向量，正在改用本地索引…' });
+          setStatus({ note: '已关闭远端语义搜索，正在改用本地关键词扩展索引…' });
         } else {
           return; // 用户取消：保留旧索引，不再往下重建成本地
         }
@@ -243,18 +322,20 @@ async function bootstrap(forceRebuild = false): Promise<void> {
           await writeSemanticSettings({ remoteEmbed: false });
         }
         setStatus({
-          note: `远端向量不可用，已改用本地向量：${error instanceof Error ? error.message : String(error)}`,
+          note: `远端语义服务不可用，已降级为本地关键词扩展：${error instanceof Error ? error.message : String(error)}`,
         });
       }
     }
 
-    // 本地路径（默认，也是远端失败后的降级路径）
+    // 本地关键词扩展路径（默认，也是远端失败后的降级路径）
     const localIndex = new SemanticIndex(createChromeStore(), localEmbedder);
     if (!forceRebuild) {
       try {
         if (await localIndex.load()) {
           index = localIndex;
           embedderRef = localEmbedder;
+          activeSignature = `local:${localEmbedder.id}`;
+          setActiveSearchMode('keyword-expansion');
           setStatus(statusFromIndex(localIndex));
           void syncIndex();
           return;
@@ -264,7 +345,10 @@ async function bootstrap(forceRebuild = false): Promise<void> {
       }
     }
     const ok = await rebuildWith(localIndex, roots, false);
-    if (ok) embedderRef = localEmbedder;
+    if (ok) {
+      embedderRef = localEmbedder;
+      activeSignature = `local:${localEmbedder.id}`;
+    }
   })()
     .catch((error) => {
       setStatus({
@@ -315,17 +399,27 @@ function installBookmarkListeners(): void {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes[SEMANTIC_SETTINGS_KEY]) {
-      const next = changes[SEMANTIC_SETTINGS_KEY].newValue as { remoteEmbed?: boolean } | undefined;
-      const nextRemote = next?.remoteEmbed === true;
-      // 已经是目标实现时不必重建：远端构建失败会自动写回 false，这条事件不该再触发一轮
-      if (nextRemote === embedderRef.id.startsWith('remote:')) return;
-      // 开关状态决定向量来源；切换必须整库重建，不能混用两种向量
-      void bootstrap(true).catch(() => {});
-      if (nextRemote) setStatus({ note: '已开启远端向量，正在重建索引…' });
+      const next = normalizeSemanticSettings(
+        changes[SEMANTIC_SETTINGS_KEY].newValue as Partial<SemanticSettings> | undefined,
+      );
+      void (async () => {
+        const resolved = next.remoteEmbed ? await readRemoteConfig(next) : null;
+        const nextSig = resolved?.ok ? configSignature(next, resolved.config) : `local:${localEmbedder.id}`;
+        if (nextSig === activeSignature) return;
+        if (next.remoteEmbed) setStatus({ note: '远端语义配置已变更，正在重建索引…' });
+        void bootstrap(true).catch(() => {});
+      })();
       return;
     }
-    if (changes['markai.config'] && embedderRef.id.startsWith('remote:')) {
-      void bootstrap(true).catch(() => {});
+    if (changes['markai.config']) {
+      void (async () => {
+        const settings = await readSemanticSettings();
+        if (!settings.remoteEmbed) return;
+        const resolved = await readRemoteConfig(settings);
+        const nextSig = resolved.ok ? configSignature(settings, resolved.config) : `local:${localEmbedder.id}`;
+        if (nextSig === activeSignature) return;
+        void bootstrap(true).catch(() => {});
+      })();
     }
   });
 }
@@ -353,13 +447,69 @@ export function cancelSemanticBuild(): void {
 }
 
 /**
- * 检索入口：索引未就绪返回空数组，由 `features/semantic` 的关键词兜底接手。
+ * 纯检索执行（带远端超时/异常降级到本地关键词扩展，便于单测直接验证）。
  *
- * 远端索引的查询向量必须用同一个模型现算；远端失败时同样返回空数组，
- * 让整条链路退回关键词——绝不在这里抛错把搜索框打挂。
+ * 远端查询向量失败/超时时，不再直接返回空数组，而是立刻用本地关键词扩展
+ * （`localFallback: true`）在已有索引条目上完成检索，保证毫秒级响应不中断。
+ */
+export async function searchEntriesWithFallback(
+  entries: Iterable<IndexEntry>,
+  embedder: Embedder,
+  query: string,
+  opts: SemanticSearchOptions = {},
+  cache?: Map<string, number[]>,
+): Promise<{ hits: SemanticHit[]; fallbackUsed: boolean }> {
+  const q = query.trim();
+  if (!q) return { hits: [], fallbackUsed: false };
+
+  const isRemote = embedder.id.startsWith('remote:');
+  if (isRemote) {
+    const cacheKey = `${embedder.id}:${q.toLowerCase()}`;
+    let queryVector = cache?.get(cacheKey);
+    if (!queryVector) {
+      try {
+        queryVector = await embedder.embedQuery(q);
+        if (cache) {
+          if (cache.size > 32) cache.clear();
+          cache.set(cacheKey, queryVector);
+        }
+      } catch {
+        // 远端查询超时或失败：立刻降级到本地关键词扩展，绝不阻塞搜索
+        return {
+          hits: fuseSearch(entries, q, {
+            ...opts,
+            localFallback: true,
+            requireLexicalAnchor: true,
+          }),
+          fallbackUsed: true,
+        };
+      }
+    }
+    return {
+      hits: fuseSearch(entries, q, {
+        ...opts,
+        queryVector,
+        requireLexicalAnchor: false,
+      }),
+      fallbackUsed: false,
+    };
+  }
+
+  return {
+    hits: fuseSearch(entries, q, {
+      ...opts,
+      requireLexicalAnchor: true,
+    }),
+    fallbackUsed: false,
+  };
+}
+
+/**
+ * 检索入口：索引未就绪返回空数组，由 `features/semantic` 的关键词兜底接手。
+ * 远端查询失败/超时时立刻降级到本地关键词扩展，绝不抛错把搜索框打挂。
  */
 export async function runSemanticSearch(
-  roots: BNode[],
+  _roots: BNode[],
   query: string,
   opts: SemanticSearchOptions = {},
 ): Promise<SemanticHit[]> {
@@ -368,29 +518,15 @@ export async function runSemanticSearch(
     if (hasChromeBookmarks() && !bootstrapPromise && !status.building) void bootstrap();
     return [];
   }
-
-  let queryVector: number[] | undefined;
-  if (embedderRef.id.startsWith('remote:')) {
-    const cacheKey = `${embedderRef.id}:${query.trim().toLowerCase()}`;
-    queryVector = queryCache.get(cacheKey);
-    if (!queryVector) {
-      try {
-        queryVector = await embedderRef.embedQuery(query);
-        if (queryCache.size > 32) queryCache.clear();
-        queryCache.set(cacheKey, queryVector);
-      } catch {
-        return [];
-      }
-    }
-  }
-
   try {
-    return fuseSearch(index.entries.values(), query, {
-      ...opts,
-      ...(queryVector ? { queryVector } : {}),
-      // 远端向量没有哈希碰撞问题，纯语义命中不该被词汇锚点限制
-      ...(embedderRef.id.startsWith('remote:') ? { requireLexicalAnchor: false } : {}),
-    });
+    const { hits } = await searchEntriesWithFallback(
+      index.entries.values(),
+      embedderRef,
+      query,
+      opts,
+      queryCache,
+    );
+    return hits;
   } catch {
     return [];
   }

@@ -25,9 +25,11 @@ import {
   chooseShardCount,
   createMemoryStore,
   estimateEntryBytes,
+  indexFingerprint,
   localEmbedder,
   planDegradedIds,
   shardKey,
+  type Embedder,
   type IndexEntry,
 } from '../src/lib/search/semantic/index';
 import {
@@ -35,20 +37,26 @@ import {
   expandQuery,
   fuseSearch,
   reasonLabel,
+  setActiveSearchMode,
   KEYWORD_WEIGHT,
   SEMANTIC_WEIGHT,
 } from '../src/lib/search/semantic/search';
 import {
+  DEFAULT_REMOTE_EMBED_MODEL,
+  MAX_EMBED_MODEL_NAME_LENGTH,
   RemoteEmbedder,
   RemoteEmbedError,
+  defaultRemoteEmbedModelForProvider,
   requestEmbeddings,
+  validateEmbedDimensions,
+  validateEmbedModelName,
 } from '../src/lib/search/semantic/remote-embed';
 import {
   keywordHits,
   registerSemanticSearcher,
   searchBookmarks,
 } from '../src/lib/features/semantic';
-import { runSemanticSearch } from '../src/lib/search/semantic/register';
+import { runSemanticSearch, searchEntriesWithFallback } from '../src/lib/search/semantic/register';
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
 
@@ -521,6 +529,311 @@ async function main() {
     await okA('没有 chrome 环境时注册层的检索直接返回空数组，不抛错', async () => {
       const hits = await runSemanticSearch(makeTree(bookmarks), 'GitHub', { limit: 5 });
       assert.deepEqual(hits, []);
+    });
+  }
+
+  console.log('\n[S5] 远端模型配置与校验：按服务商选强模型 / 自定义模型名 / 维度校验');
+  {
+    ok('默认模型不再写死 text-embedding-3-small，按 provider 选更强模型', () => {
+      assert.equal(DEFAULT_REMOTE_EMBED_MODEL, 'text-embedding-3-large');
+      assert.equal(defaultRemoteEmbedModelForProvider('openai'), 'text-embedding-3-large');
+      assert.equal(defaultRemoteEmbedModelForProvider('zhipu'), 'embedding-3');
+      assert.equal(defaultRemoteEmbedModelForProvider('ollama'), 'bge-m3');
+      assert.equal(defaultRemoteEmbedModelForProvider('custom'), 'text-embedding-3-large');
+    });
+
+    ok('自定义模型名与维度校验：接受兼容格式，拒绝超长/非法字符/越界维度', () => {
+      assert.deepEqual(validateEmbedModelName(''), { ok: true, model: '' });
+      assert.deepEqual(validateEmbedModelName('  Qwen/Qwen3-Embedding-8B  '), {
+        ok: true,
+        model: 'Qwen/Qwen3-Embedding-8B',
+      });
+      assert.deepEqual(validateEmbedModelName('BAAI/bge-large-zh-v1.5'), {
+        ok: true,
+        model: 'BAAI/bge-large-zh-v1.5',
+      });
+      assert.deepEqual(validateEmbedModelName('bge-m3:latest'), { ok: true, model: 'bge-m3:latest' });
+
+      const tooLong = validateEmbedModelName('a'.repeat(MAX_EMBED_MODEL_NAME_LENGTH + 1));
+      assert.equal(tooLong.ok, false);
+      const hasSpace = validateEmbedModelName('text embedding 3');
+      assert.equal(hasSpace.ok, false);
+
+      assert.deepEqual(validateEmbedDimensions(undefined), { ok: true });
+      assert.deepEqual(validateEmbedDimensions(1024), { ok: true, dimensions: 1024 });
+      assert.equal(validateEmbedDimensions(0).ok, false);
+      assert.equal(validateEmbedDimensions(-128).ok, false);
+      assert.equal(validateEmbedDimensions(99999).ok, false);
+      assert.equal(validateEmbedDimensions(1.5).ok, false);
+    });
+
+    await okA('自定义模型名与 dimensions 原样发送，返回维度不符时拒绝', async () => {
+      let sentBody: Record<string, unknown> = {};
+      const fetchOk = (async (_url: string, init?: RequestInit) => {
+        sentBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({ data: [{ index: 0, embedding: [0.1, 0.2, 0.3, 0.4] }] }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      const okRes = await requestEmbeddings(
+        ['测试'],
+        {
+          baseUrl: 'https://proxy.example.com/v1',
+          apiKey: 'sk-custom',
+          model: 'BAAI/bge-large-zh-v1.5',
+          dimensions: 4,
+        },
+        { fetchImpl: fetchOk, maxRetries: 0 },
+      );
+      assert.equal(okRes.ok, true);
+      assert.equal(sentBody.model, 'BAAI/bge-large-zh-v1.5');
+      assert.equal(sentBody.dimensions, 4);
+
+      // 返回维度与配置的 dimensions 不一致时拒绝
+      const mismatchRes = await requestEmbeddings(
+        ['测试'],
+        {
+          baseUrl: 'https://proxy.example.com/v1',
+          apiKey: 'sk-custom',
+          model: 'text-embedding-3-large',
+          dimensions: 1024,
+        },
+        { fetchImpl: fetchOk, maxRetries: 0 },
+      );
+      assert.equal(mismatchRes.ok, false);
+      if (!mismatchRes.ok) assert.ok(mismatchRes.reason.includes('维度'), mismatchRes.reason);
+    });
+
+    await okA('本机 Ollama 端点允许无 API Key 调用', async () => {
+      let sawAuth = false;
+      const fetchLocal = (async (_url: string, init?: RequestInit) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        sawAuth = 'Authorization' in headers;
+        return new Response(
+          JSON.stringify({ data: [{ index: 0, embedding: [0.5, 0.5] }] }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+      const res = await requestEmbeddings(
+        ['下厨房'],
+        { baseUrl: 'http://localhost:11434/v1', apiKey: '', providerId: 'ollama' },
+        { fetchImpl: fetchLocal, maxRetries: 0 },
+      );
+      assert.equal(res.ok, true);
+      assert.equal(sawAuth, false);
+    });
+  }
+
+  console.log('\n[S6] 模型指纹：换模型 / 换维度 / 分片维度损坏时旧索引失效并整库重建');
+  {
+    const sampleTree = makeTree(bookmarks.slice(0, 5));
+
+    const makeMockEmbedder = (model: string, dim: number, dimensions?: number): Embedder => {
+      const id = dimensions ? `remote:${model}#${dimensions}d` : `remote:${model}`;
+      const makeVec = (seed: number) =>
+        Array.from({ length: dim }, (_, i) => (i === seed % dim ? 1 : 0));
+      return {
+        id,
+        dim: dimensions ?? 0,
+        async embedBookmarks(inputs) {
+          return inputs.map((_, i) => makeVec(i));
+        },
+        async embedQuery() {
+          return makeVec(0);
+        },
+      };
+    };
+
+    await okA('换模型（small → large）与换维度（3072 → 1024）均导致旧索引失效', async () => {
+      const store = createMemoryStore();
+      const small = makeMockEmbedder('text-embedding-3-small', 8);
+      const idxSmall = new SemanticIndex(store, small);
+      await idxSmall.rebuild(sampleTree, { yieldBetweenBatches: false });
+
+      assert.equal(idxSmall.manifest!.model, 'remote:text-embedding-3-small');
+      assert.equal(idxSmall.manifest!.dim, 8);
+      assert.equal(
+        idxSmall.manifest!.fingerprint,
+        indexFingerprint('remote:text-embedding-3-small', 8),
+      );
+
+      // 切换到 text-embedding-3-large：旧索引必须失效
+      const large = makeMockEmbedder('text-embedding-3-large', 16);
+      const idxLarge = new SemanticIndex(store, large);
+      assert.equal(await idxLarge.load(), false, '换模型后旧索引不能被加载');
+
+      // 整库重建后新指纹生效
+      await idxLarge.rebuild(sampleTree, { yieldBetweenBatches: false });
+      assert.equal(idxLarge.manifest!.model, 'remote:text-embedding-3-large');
+      assert.equal(idxLarge.manifest!.dim, 16);
+      assert.equal(
+        idxLarge.manifest!.fingerprint,
+        indexFingerprint('remote:text-embedding-3-large', 16),
+      );
+
+      // 同一模型但显式改输出维度（16 → 6）：旧索引必须失效
+      const large6 = makeMockEmbedder('text-embedding-3-large', 6, 6);
+      const idxLarge6 = new SemanticIndex(store, large6);
+      assert.equal(await idxLarge6.load(), false, '同模型换维度后旧索引不能被加载');
+
+      // 再从显式 6 维重建后，恢复原生维度（不指定 dimensions）：id 变化，同样必须失效
+      await idxLarge6.rebuild(sampleTree, { yieldBetweenBatches: false });
+      const largeNative = makeMockEmbedder('text-embedding-3-large', 16);
+      const idxNative = new SemanticIndex(store, largeNative);
+      assert.equal(await idxNative.load(), false, '从自定义维度切回原生维度后旧索引不能被加载');
+    });
+
+    await okA('分片中混入不同维度向量时拒绝加载', async () => {
+      const store = createMemoryStore();
+      const idx = new SemanticIndex(store, localEmbedder);
+      await idx.rebuild(sampleTree, { yieldBetweenBatches: false });
+      const shard0 = await store.readShard(0);
+      assert.ok(shard0.length > 0);
+      // 模拟旧模型向量残留进分片
+      shard0[0] = { ...shard0[0]!, vector: [1, 0, 0] };
+      await store.writeShard(0, shard0);
+
+      const reloaded = new SemanticIndex(store, localEmbedder);
+      assert.equal(await reloaded.load(), false, '分片向量维度与 manifest 不一致必须拒绝加载');
+      assert.equal(reloaded.count, 0);
+    });
+  }
+
+  console.log('\n[S7] 诚实标注 + 中文同义/近义召回（before/after 证据）+ 远端真语义召回');
+  {
+    ok('本地模式如实标为「关键词扩展」，远端模式才标为「语义相近」', () => {
+      assert.equal(reasonLabel('semantic', 'keyword-expansion'), '关键词扩展');
+      assert.equal(reasonLabel('semantic', 'remote-semantic'), '语义相近');
+      setActiveSearchMode('keyword-expansion');
+      assert.equal(reasonLabel('semantic'), '关键词扩展');
+      setActiveSearchMode('remote-semantic');
+      assert.equal(reasonLabel('semantic'), '语义相近');
+      setActiveSearchMode('keyword-expansion');
+    });
+
+    // 12 条中文生活/工作常见书签（查询词与目标标题/URL 零字面重叠）
+    const cnCorpus: Array<[string, string, string]> = [
+      ...bookmarks.map(([id, title, url]): [string, string, string] =>
+        id === '115' ? ['115', '豆瓣电影 · 高分影视榜单与影评', url] : [id, title, url],
+      ),
+      ['201', '下厨房 · 家常菜谱与烘焙教程', 'https://www.xiachufang.com/'],
+      ['202', 'Boss直聘 · 程序员求职与面试经验', 'https://www.zhipin.com/'],
+      ['203', '携程旅行 · 酒店民宿与出行攻略', 'https://www.ctrip.com/'],
+      ['204', '天天基金网 · 指数投资与资产配置', 'https://fund.eastmoney.com/'],
+      ['205', '欧路词典 · 雅思托福词汇与听力', 'https://www.eudic.net/'],
+      ['206', 'Photopea · 在线照片编辑与滤镜处理', 'https://www.photopea.com/'],
+      ['207', 'arXiv · 学术期刊与科研预印本', 'https://arxiv.org/'],
+      ['208', '链家 · 二手住宅与小区行情', 'https://www.lianjia.com/'],
+      ['209', 'Keep · 居家健身与有氧运动计划', 'https://www.gotokeep.com/'],
+      ['210', '掌上12333 · 五险一金与医保查询', 'https://www.12333.gov.cn/'],
+      ['211', 'Slidev · 开发者演示文稿与幻灯片制作', 'https://sli.dev/'],
+    ];
+    const cnEntries = buildEntriesFromRoots(makeTree(cnCorpus, '常用收藏', '10'));
+
+    ok('中文同义/近义 12 组召回用例（做饭→菜谱、改简历→求职等）：12/12 命中 Top-3', () => {
+      const cases: Array<[query: string, expectedId: string, desc: string]> = [
+        ['做饭', '201', '菜谱'],
+        ['改简历', '202', '求职'],
+        ['买机票', '203', '旅行'],
+        ['理财', '204', '基金投资'],
+        ['学英语', '205', '词典词汇'],
+        ['修图', '206', '照片编辑'],
+        ['写论文', '207', '学术科研'],
+        ['租房', '208', '住宅房产'],
+        ['减肥', '209', '健身运动'],
+        ['交社保', '210', '五险一金医保'],
+        ['看剧', '115', '电影影视'],
+        ['做PPT', '211', '演示文稿幻灯片'],
+      ];
+      let top1 = 0;
+      let top3 = 0;
+      for (const [query, expectedId, desc] of cases) {
+        const hits = fuseSearch(cnEntries, query, { limit: 3 });
+        const idx = hits.findIndex((h) => h.id === expectedId);
+        if (idx === 0) top1++;
+        if (idx >= 0) top3++;
+        assert.ok(
+          idx >= 0,
+          `「${query}」未在 Top-3 召回 ${desc}（${expectedId}），实际：${hits.map((h) => h.title).join(' | ')}`,
+        );
+      }
+      assert.equal(top3, cases.length);
+      assert.ok(top1 >= 10, `Top-1 召回过低：${top1}/${cases.length}`);
+    });
+
+    ok('远端真语义向量可召回词表之外的意译查询（零字面重叠、无同义词锚点）', () => {
+      // 查询「周末去哪儿露营放空」与书签「小红书 · 郊外野餐与徒步路线」既无字面重叠也不在同义词表内
+      const remoteEntries = [
+        entry('r1', '小红书 · 郊外野餐与徒步路线', [0.95, 0.31, 0, 0], { tokens: ['小红书', '郊外', '野餐', '徒步'] }),
+        entry('r2', 'GitHub · 代码托管', [0, 0, 1, 0], { tokens: ['github', '代码', '托管'] }),
+      ];
+      const queryVec = [0.96, 0.28, 0, 0];
+      // 本地锚点模式下因词表未覆盖而无法命中
+      const localOnly = fuseSearch(remoteEntries, '周末去哪儿露营放空', { limit: 3 });
+      assert.equal(localOnly.length, 0);
+      // 远端语义模式下（requireLexicalAnchor: false）准确召回
+      const remoteHits = fuseSearch(remoteEntries, '周末去哪儿露营放空', {
+        queryVector: queryVec,
+        requireLexicalAnchor: false,
+        limit: 3,
+      });
+      assert.equal(remoteHits[0]!.id, 'r1');
+      assert.equal(remoteHits[0]!.reason, 'semantic');
+    });
+  }
+
+  console.log('\n[S8] 性能与远端查询超时降级到本地兜底');
+  {
+    const cnCorpus: Array<[string, string, string]> = [
+      ...bookmarks,
+      ['201', '下厨房 · 家常菜谱与烘焙教程', 'https://www.xiachufang.com/'],
+      ['202', 'Boss直聘 · 程序员求职与面试经验', 'https://www.zhipin.com/'],
+    ];
+
+    await okA('远端查询超时时立刻降级到本地关键词扩展，不返回空结果', async () => {
+      // 模拟一个已建好 16 维远端向量的索引，但查询时远端服务超时
+      const remoteEntries = buildEntriesFromRoots(makeTree(cnCorpus)).map((item) => ({
+        ...item,
+        vector: Array.from({ length: 16 }, () => 0.25),
+      }));
+      const slowFetch = ((_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        })) as unknown as typeof fetch;
+      const remoteEmbedder = new RemoteEmbedder(
+        { baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'text-embedding-3-large' },
+        { fetchImpl: slowFetch, queryTimeoutMs: 10, sleep: async () => {} },
+      );
+
+      const started = performance.now();
+      const { hits, fallbackUsed } = await searchEntriesWithFallback(
+        remoteEntries,
+        remoteEmbedder,
+        '做饭',
+        { limit: 3 },
+      );
+      const elapsed = performance.now() - started;
+
+      assert.equal(fallbackUsed, true);
+      assert.ok(hits.some((h) => h.id === '201'), '降级到本地后应召回「下厨房 · 菜谱」');
+      assert.ok(elapsed < 100, `超时降级耗时过长：${elapsed.toFixed(1)}ms`);
+    });
+
+    ok('本地检索单次查询耗时远低于 15.0ms 阈值', () => {
+      const localEntries = buildEntriesFromRoots(makeTree(cnCorpus));
+      // 预热一次
+      fuseSearch(localEntries, '做饭', { limit: 10 });
+      const rounds = 20;
+      const started = performance.now();
+      for (let i = 0; i < rounds; i++) {
+        fuseSearch(localEntries, i % 2 === 0 ? '改简历' : '前端框架', { limit: 10 });
+      }
+      const avgMs = (performance.now() - started) / rounds;
+      assert.ok(avgMs < 15.0, `单次查询平均耗时 ${avgMs.toFixed(2)}ms 超过 15.0ms 预算`);
     });
   }
 

@@ -41,9 +41,20 @@ export function installExternalApi(): void {
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local' || !changes[EXTERNAL_STORAGE_KEY]) return;
+      const prev = changes[EXTERNAL_STORAGE_KEY].oldValue as Partial<ExternalApiConfig> | undefined;
       const next = changes[EXTERNAL_STORAGE_KEY].newValue as Partial<ExternalApiConfig> | undefined;
       if (!next?.enabled || !next.token) {
         stopExternalRuntime();
+        return;
+      }
+      // 仅 bridgePath 元数据更新时不必重启轮询循环
+      if (
+        prev &&
+        prev.enabled === next.enabled &&
+        prev.port === next.port &&
+        prev.token === next.token &&
+        prev.allowWrites === next.allowWrites
+      ) {
         return;
       }
       void readExternalConfig().then((config) => {

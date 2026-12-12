@@ -1,18 +1,35 @@
 /**
  * ── 混合检索与融合排序 ──
  *
- * 两路分数：关键词（字面匹配）与语义（余弦相似度）。融合公式是刻意简单的
- * 线性加权，权重在这里导出、测试里断言——排序结果必须能被解释：
- * 「为什么这条在前」要么是字面更像，要么是向量更近。
+ * 两路分数：关键词（字面匹配）与向量相似度（本地关键词扩展哈希 或 远端语义 Embedding）。
+ * 融合公式是刻意简单的线性加权，权重在这里导出、测试里断言——排序结果必须能被解释：
+ * 「为什么这条在前」要么是字面更像，要么是向量/同义扩展更近。
  *
- * 硬规则：标题完全相等 / 前缀永远排在语义命中之前。用户搜一个确切的名字时，
- * 不该被一条"语义上很像"的东西挤下去。
+ * 硬规则：标题完全相等 / 前缀永远排在纯扩展/语义命中之前。用户搜一个确切的名字时，
+ * 不该被一条"相关"的东西挤下去。
  */
 
 import { scoreItem, SCORE } from '@/lib/command/search';
 import type { SemanticHit, SemanticSearchOptions } from '@/lib/features/semantic';
 import { cosine, tokenize, tokenWeightsOfTokens, buildVector, tokenizeUrl } from './local-embed';
 import type { IndexEntry } from './index';
+
+/**
+ * 检索模式：明确区分本地「关键词扩展」与远端「语义搜索」。
+ *
+ * 本地特征哈希 + 同义词表不理解语义，绝不能在 UI 上伪装成「语义相近」。
+ */
+export type SearchEngineMode = 'keyword-expansion' | 'remote-semantic';
+
+let activeSearchMode: SearchEngineMode = 'keyword-expansion';
+
+export function setActiveSearchMode(mode: SearchEngineMode): void {
+  activeSearchMode = mode;
+}
+
+export function getActiveSearchMode(): SearchEngineMode {
+  return activeSearchMode;
+}
 
 /** 融合权重：关键词略高，保证字面命中不被同义扩展稀释 */
 export const KEYWORD_WEIGHT = 0.6;
@@ -25,12 +42,13 @@ export const EXPANSION_BONUS = 0.12;
 export const MIN_SEMANTIC_SCORE = 0.08;
 
 /**
- * 轻量同义表。
+ * 轻量同义词表（供本地「关键词扩展」使用）。
  *
- * 只覆盖"用户会换一种说法"的高频分类词；它不是知识图谱，
- * 也不该试图理解一切——扩展错了只会把无关项往上顶，宁可少而准。
+ * 覆盖高频技术与日常生活/工作分类的常见同义与近义说法（例如「做饭 ↔ 菜谱」、
+ * 「简历 ↔ 求职/面试」、「机票 ↔ 旅行/出行」）。它不是真正的语义模型，只作为
+ * 离线关键词扩展与远端 Embedding 失败时的兜底；每个词组刻意保持收敛、可解释、可测。
  */
-export const SYNONYMS: Record<string, string[]> = {
+const BASE_SYNONYMS: Record<string, string[]> = {
   代码: ['编程', '开发', 'code', 'coding', 'programming', 'github', 'gitlab', '仓库', 'repository'],
   编程: ['代码', '开发', 'code', 'coding', 'programming', 'developer'],
   开发: ['编程', '代码', 'developer', 'development', 'dev'],
@@ -76,6 +94,59 @@ export const SYNONYMS: Record<string, string[]> = {
   性能: ['performance', '优化', 'optimize', 'benchmark'],
   优化: ['optimize', 'performance', '改进', '提升'],
 };
+
+/**
+ * 双向同义/近义词组：组内任意词都能扩展到同组其它高频词。
+ * 中文词优先用 2 字核心词，确保与分词器的 2-gram 精确对齐。
+ */
+const SYNONYM_GROUPS: string[][] = [
+  // 下厨 / 菜谱 / 美食
+  ['做饭', '做菜', '下厨', '烹饪', '菜谱', '食谱', '厨房', '烘焙', '美食', '料理', 'recipe', 'cooking'],
+  // 简历 / 求职 / 面试
+  ['简历', '求职', '面试', '招聘', '内推', '找工作', '跳槽', '职业', 'resume', 'career', 'interview', 'job'],
+  // 机票 / 旅行 / 出行
+  ['机票', '航班', '旅行', '旅游', '出行', '酒店', '民宿', '攻略', '景点', '行程', 'travel', 'flight', 'hotel'],
+  // 理财 / 投资 / 基金
+  ['理财', '投资', '基金', '股票', '炒股', '财经', '资产', '证券', '定投', 'finance', 'invest', 'fund'],
+  // 英语 / 外语 / 词典
+  ['英语', '英文', '外语', '词典', '翻译', '单词', '词汇', '听力', '口语', '雅思', '托福', 'english', 'dictionary'],
+  // 修图 / 照片编辑 / 滤镜
+  ['修图', '抠图', 'p图', '照片', '滤镜', '调色', '美图', 'photoshop', 'photopea', 'photo'],
+  // 论文 / 学术 / 科研
+  ['论文', '学术', '科研', '文献', '期刊', '预印本', '知网', 'arxiv', 'scholar', 'paper'],
+  // 租房 / 买房 / 房产
+  ['租房', '买房', '房产', '住宅', '公寓', '小区', '楼盘', '租住', '链家', '贝壳', 'housing', 'rent'],
+  // 减肥 / 健身 / 运动
+  ['减肥', '减脂', '健身', '运动', '锻炼', '有氧', '跑步', '瑜伽', 'keep', 'fitness', 'workout'],
+  // 社保 / 五险一金 / 医保 / 税务
+  ['社保', '医保', '五险', '一金', '公积金', '养老', '报税', '个税', '税务', '政务', '12333'],
+  // 看剧 / 影视 / 追剧
+  ['看剧', '追剧', '剧集', '影视', '电影', '影评', '榜单', '豆瓣', 'drama', 'movie'],
+  // PPT / 演示文稿 / 幻灯片
+  ['ppt', '幻灯', '幻灯片', '演示', '文稿', 'slide', 'slidev', 'keynote', 'powerpoint'],
+];
+
+function buildSynonyms(): Record<string, string[]> {
+  const map = new Map<string, Set<string>>();
+  const add = (key: string, values: string[]) => {
+    const k = key.toLowerCase();
+    const set = map.get(k) ?? new Set<string>();
+    for (const v of values) {
+      const nv = v.toLowerCase();
+      if (nv && nv !== k) set.add(nv);
+    }
+    map.set(k, set);
+  };
+  for (const [k, vals] of Object.entries(BASE_SYNONYMS)) add(k, vals);
+  for (const group of SYNONYM_GROUPS) {
+    for (const term of group) add(term, group);
+  }
+  const out: Record<string, string[]> = {};
+  for (const [k, set] of map) out[k] = [...set];
+  return out;
+}
+
+export const SYNONYMS: Record<string, string[]> = buildSynonyms();
 
 /** 同义扩展结果：used 为空时调用方走原查询 */
 export interface QueryExpansion {
@@ -137,17 +208,23 @@ function reasonOf(keywordScore: number): SemanticHit['reason'] {
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
 
 export interface FuseOptions extends SemanticSearchOptions {
-  /** 远端索引的查询向量（由调用方异步请求）；为空时按本地规则现算 */
+  /** 远端索引的查询向量（由调用方异步请求）；为空时按本地关键词扩展规则现算 */
   queryVector?: number[];
   /**
-   * 纯语义命中是否必须至少有一个共同 token（含同义扩展）。
+   * 纯扩展/语义命中是否必须至少有一个共同 token（含同义扩展）。
    *
    * 本地特征哈希在 384 维下偶发碰撞会给无关条目 0.2 左右的余弦，
    * 只靠阈值挡不住。要求一个词汇锚点后，"前端框架 → React"仍能命中
    * （扩展词 react），而"前端框架 → 哔哩哔哩"这种纯碰撞会被丢掉。
-   * 远端向量没有碰撞问题，调用方传 false。
+   * 远端语义向量没有碰撞问题，调用方传 false。
    */
   requireLexicalAnchor?: boolean;
+  /**
+   * 远端查询超时/失败时的本地兜底开关。
+   * 当索引里存的是远端高维向量（维度与本地 384 不一致）时，用条目的
+   * 离线 `tokens` 实时生成本地哈希向量参与打分，确保降级后同义扩展仍有效。
+   */
+  localFallback?: boolean;
 }
 
 /**
@@ -202,9 +279,17 @@ export function fuseSearch(
     const titleNorm = normalizeTitle(entry.title);
     const exact = qNorm.length > 0 && titleNorm === qNorm;
     const prefix = !exact && qNorm.length > 0 && titleNorm.startsWith(qNorm);
+    let entryVector = !entry.degraded ? entry.vector : null;
+    if (
+      opts.localFallback &&
+      (!entryVector || entryVector.length !== queryVector.length) &&
+      entry.tokens.length > 0
+    ) {
+      entryVector = buildVector(tokenWeightsOfTokens(entry.tokens));
+    }
     const semantic =
-      !entry.degraded && entry.vector && entry.vector.length === queryVector.length
-        ? clamp01(cosine(entry.vector, queryVector))
+      entryVector && entryVector.length === queryVector.length
+        ? clamp01(cosine(entryVector, queryVector))
         : 0;
 
     const tier = exact ? 3 : prefix ? 2 : keywordRaw > 0 ? 1 : 0;
@@ -248,8 +333,11 @@ export function fuseSearch(
   }));
 }
 
-/** 给 UI 的中文原因标签（命令面板副标题、顶栏语义补充共用） */
-export function reasonLabel(reason: SemanticHit['reason']): string {
+/** 给 UI 的中文原因标签（命令面板副标题、顶栏补充共用；本地模式如实标「关键词扩展」） */
+export function reasonLabel(
+  reason: SemanticHit['reason'],
+  mode: SearchEngineMode = activeSearchMode,
+): string {
   switch (reason) {
     case 'exact':
       return '标题完全相同';
@@ -262,6 +350,6 @@ export function reasonLabel(reason: SemanticHit['reason']): string {
     case 'fuzzy':
       return '模糊匹配';
     case 'semantic':
-      return '语义相近';
+      return mode === 'remote-semantic' ? '语义相近' : '关键词扩展';
   }
 }

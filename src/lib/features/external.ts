@@ -19,6 +19,8 @@ export interface ExternalApiConfig {
   token: string;
   /** 允许的写操作；删除不在其中（删除只能提议） */
   allowWrites: boolean;
+  /** 本机桥脚本的真实路径（由桥响应头自动发现或用户指定，用于生成一键 AI 提示词） */
+  bridgePath?: string;
 }
 
 export const EXTERNAL_API_DEFAULT: ExternalApiConfig = {

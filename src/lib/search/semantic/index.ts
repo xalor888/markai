@@ -50,13 +50,20 @@ export interface IndexEntry {
 export interface IndexManifest {
   version: number;
   dim: number;
-  /** 向量实现标识：本地 = local-hash-vN，远端 = remote:<model> */
+  /** 向量实现标识：本地关键词扩展 = local-hash-vN，远端语义向量 = remote:<model>[#<dim>d] */
   model: string;
+  /** 模型指纹（model id + 维度）：任何一项与当前配置不一致都必须整库重建 */
+  fingerprint?: string;
   shards: number;
   count: number;
   degradedCount: number;
   updatedAt: number;
   bytes: number;
+}
+
+/** 生成索引模型指纹：由 model id 与向量维度共同决定 */
+export function indexFingerprint(model: string, dim: number): string {
+  return `${model}::${dim}`;
 }
 
 /** 书签向量化接口：本地同步实现、远端批量实现共用 */
@@ -417,30 +424,41 @@ export class SemanticIndex {
     return this.embedder.id;
   }
 
-  /** 从存储加载；版本/模型/维度不匹配时返回 false，调用方整库重建 */
+  /** 从存储加载；版本/模型指纹/维度不匹配或分片向量维度损坏时返回 false，调用方整库重建 */
   async load(): Promise<boolean> {
     const manifest = await this.store.readManifest();
     if (!manifest) return false;
     if (manifest.version !== INDEX_VERSION || manifest.model !== this.embedder.id) return false;
+    if (!Number.isInteger(manifest.dim) || manifest.dim <= 0) return false;
     if (this.embedder.dim !== 0 && manifest.dim !== this.embedder.dim) return false;
-    if (this.embedder.dim === 0) this.embedder.dim = manifest.dim;
+    if (manifest.fingerprint && manifest.fingerprint !== indexFingerprint(manifest.model, manifest.dim)) {
+      return false;
+    }
     if (!shardFits([], manifest.shards)) return false;
 
     const shards = await Promise.all(
       Array.from({ length: manifest.shards }, (_, i) => this.store.readShard(i)),
     );
-    this.entries.clear();
+    const loaded = new Map<string, IndexEntry>();
     for (const shard of shards) {
       for (const entry of shard) {
-        this.entries.set(entry.id, {
+        const degraded = entry.degraded ?? entry.vector === null;
+        const vector = entry.vector ?? null;
+        if (!degraded && (!Array.isArray(vector) || vector.length !== manifest.dim)) {
+          return false;
+        }
+        loaded.set(entry.id, {
           ...entry,
           ancestors: entry.ancestors ?? [],
           tokens: entry.tokens ?? [],
-          degraded: entry.degraded ?? entry.vector === null,
-          vector: entry.vector ?? null,
+          degraded,
+          vector,
         });
       }
     }
+    if (this.embedder.dim === 0) this.embedder.dim = manifest.dim;
+    this.entries.clear();
+    for (const [id, entry] of loaded) this.entries.set(id, entry);
     this.manifest = manifest;
     this.dirtyIds.clear();
     this.dirtyBuckets.clear();
@@ -554,6 +572,7 @@ export class SemanticIndex {
       version: INDEX_VERSION,
       dim: this.embedder.dim,
       model: this.embedder.id,
+      fingerprint: indexFingerprint(this.embedder.id, this.embedder.dim),
       shards,
       count: this.entries.size,
       degradedCount,

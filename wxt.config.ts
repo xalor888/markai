@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { defineConfig } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -39,5 +40,9 @@ export default defineConfig({
   },
   vite: () => ({
     plugins: [tailwindcss()],
+    define: {
+      __MARKAI_BRIDGE_PATH__: JSON.stringify(join(process.cwd(), 'tools', 'markai-bridge.mjs')),
+      __MARKAI_CLI_PATH__: JSON.stringify(join(process.cwd(), 'tools', 'markai.mjs')),
+    },
   }),
 });

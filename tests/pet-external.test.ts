@@ -36,7 +36,14 @@ import {
   safeEqual,
   toolManifest,
 } from '../src/lib/external/protocol';
-import { EXTERNAL_API_DEFAULT, type ExternalApiConfig } from '../src/lib/features/external';
+import { EXTERNAL_API_DEFAULT, EXTERNAL_TOOLS, type ExternalApiConfig } from '../src/lib/features/external';
+import {
+  EXTERNAL_TOOL_DOCS,
+  buildAgentPrompt,
+  deriveCliPath,
+  detectUiLanguage,
+  redactPromptToken,
+} from '../src/lib/external/prompt';
 import { enqueueExternalDeletions } from '../src/lib/external/runtime';
 import type { DeletionProposal } from '../src/lib/ai/types';
 
@@ -304,6 +311,102 @@ async function main() {
       const before = JSON.stringify(storage['markai.ai']);
       assert.equal(await enqueueExternalDeletions([]), 0);
       assert.equal(JSON.stringify(storage['markai.ai']), before);
+    });
+  }
+
+  console.log('\n[E4] 一键 AI 提示词：真实端口/token/全 11 工具/零占位符/自检/中英双语');
+  {
+    const realToken = 'f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a59687';
+    const realPort = 9123;
+    const realBridge = '/Users/alice/markai/tools/markai-bridge.mjs';
+    const realCli = '/Users/alice/markai/tools/markai.mjs';
+    const cfg: ExternalApiConfig = {
+      enabled: true,
+      port: realPort,
+      token: realToken,
+      allowWrites: false,
+      bridgePath: realBridge,
+    };
+
+    const PLACEHOLDER_RE = /<TOKEN>|<PORT>|\/path\/to\/|<[A-Za-z_\u4e00-\u9fff-]+>|请参考文档|see\s+docs|refer\s+to\s+doc/i;
+
+    ok('工具说明与 EXTERNAL_TOOLS 11 个工具严格一一对应', () => {
+      assert.equal(EXTERNAL_TOOL_DOCS.length, 11);
+      assert.deepEqual(
+        EXTERNAL_TOOL_DOCS.map((d) => d.name),
+        [...EXTERNAL_TOOLS],
+      );
+      assert.equal(
+        EXTERNAL_TOOL_DOCS.find((d) => d.name === 'propose_deletions')?.permission,
+        'delete-proposal',
+      );
+    });
+
+    ok('中文提示词：含真实端口、真实 token、真实路径、全 11 工具、只读自检，零占位符', () => {
+      const zh = buildAgentPrompt({ config: cfg, lang: 'zh' });
+      assert.ok(zh.includes(String(realPort)), '缺少真实端口');
+      assert.ok(zh.includes(realToken), '缺少真实 token');
+      assert.ok(zh.includes(realBridge), '缺少真实桥路径');
+      assert.ok(zh.includes(realCli), '缺少真实 CLI 路径');
+      for (const tool of EXTERNAL_TOOLS) {
+        assert.ok(zh.includes(tool), `中文提示词缺少工具：${tool}`);
+      }
+      assert.doesNotMatch(zh, PLACEHOLDER_RE, '中文提示词存在占位符或引导查文档的残留');
+      // 首行启动 + /health 就绪确认
+      const firstLines = zh.split('\n').slice(0, 3).join('\n');
+      assert.ok(firstLines.includes('--ensure'), '开头应使用 --ensure 启动命令');
+      assert.ok(firstLines.includes(`/health`), '开头应包含 /health 就绪确认');
+      // 权限分类 + 安全边界 + 前提 + 排查
+      assert.ok(zh.includes('127.0.0.1:9123'));
+      assert.ok(zh.includes('只读') && zh.includes('写操作') && zh.includes('删除只提议'));
+      assert.ok(zh.includes('401') && zh.includes('超时'));
+      // 末尾只读自检（stats）
+      const tail = zh.split('\n').slice(-5).join('\n');
+      assert.ok(tail.includes(`${realCli} --token ${realToken} --port ${realPort} stats`), '末尾应包含 stats 只读自检');
+    });
+
+    ok('英文提示词：含真实端口、真实 token、真实路径、全 11 工具、只读自检，零占位符', () => {
+      const en = buildAgentPrompt({ config: { ...cfg, allowWrites: true }, lang: 'en' });
+      assert.ok(en.includes(String(realPort)), 'missing real port');
+      assert.ok(en.includes(realToken), 'missing real token');
+      assert.ok(en.includes(realBridge), 'missing real bridge path');
+      assert.ok(en.includes(realCli), 'missing real CLI path');
+      for (const tool of EXTERNAL_TOOLS) {
+        assert.ok(en.includes(tool), `English prompt missing tool: ${tool}`);
+      }
+      assert.doesNotMatch(en, PLACEHOLDER_RE, 'English prompt contains placeholder residue');
+      const firstLines = en.split('\n').slice(0, 3).join('\n');
+      assert.ok(firstLines.includes('--ensure'), 'top command must include --ensure');
+      assert.ok(firstLines.includes('/health'), 'top command must verify /health');
+      assert.ok(en.includes('read-only') && en.includes('write') && en.includes('delete-proposal only'));
+      assert.ok(en.includes('Write tools are currently ENABLED'));
+      assert.ok(en.includes('127.0.0.1:9123') && en.includes('401') && en.includes('timeout'));
+      const tail = en.split('\n').slice(-5).join('\n');
+      assert.ok(tail.includes(`${realCli} --token ${realToken} --port ${realPort} stats`), 'tail must include stats self-check');
+    });
+
+    ok('包含空格的真实路径自动安全加引号，且推导 CLI 路径正确', () => {
+      const spaced = '/Users/alice/My Projects/markai/tools/markai-bridge.mjs';
+      assert.equal(deriveCliPath(spaced), '/Users/alice/My Projects/markai/tools/markai.mjs');
+      const zh = buildAgentPrompt({ config: { ...cfg, bridgePath: spaced }, lang: 'zh' });
+      assert.ok(zh.includes(`node "${spaced}" --ensure`));
+      assert.ok(zh.includes(`node "/Users/alice/My Projects/markai/tools/markai.mjs"`));
+    });
+
+    ok('缺少或过短 token 时拒绝生成（绝不回退成 <TOKEN> 占位符）', () => {
+      assert.throws(() => buildAgentPrompt({ config: { ...cfg, token: '' }, lang: 'zh' }));
+      assert.throws(() => buildAgentPrompt({ config: { ...cfg, token: 'short' }, lang: 'en' }));
+    });
+
+    ok('语言探测跟随界面语言，脱敏工具不泄露完整 token', () => {
+      assert.equal(detectUiLanguage('zh-CN'), 'zh');
+      assert.equal(detectUiLanguage('zh-TW'), 'zh');
+      assert.equal(detectUiLanguage('en-US'), 'en');
+      assert.equal(detectUiLanguage('en'), 'en');
+      const zh = buildAgentPrompt({ config: cfg, lang: 'zh' });
+      const redacted = redactPromptToken(zh, realToken);
+      assert.equal(redacted.includes(realToken), false);
+      assert.ok(redacted.includes(`${realToken.slice(0, 6)}…${realToken.slice(-4)}`));
     });
   }
 

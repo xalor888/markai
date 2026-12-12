@@ -19,6 +19,7 @@ import {
   sortTree,
 } from '../src/lib/sidebar/prefs';
 import { ROOT_LABELS, rootKindOf } from '../src/lib/sidebar/roots';
+import { flattenVisibleTree, resolveTreeRenderLimit } from '../src/lib/sidebar/tree-filter';
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
 
@@ -160,6 +161,87 @@ ok('每种根都有中文标签（不出现 undefined）', () => {
     assert.equal(typeof ROOT_LABELS[kind], 'string');
     assert.ok(ROOT_LABELS[kind].length > 0);
   }
+});
+
+console.log('\n[S6] 书签树过滤与定位上限');
+
+ok('过滤深层书签：即使根文件夹不匹配，也保留祖先链与命中书签', () => {
+  const roots: BNode[] = [
+    folder('1', '书签栏', [
+      folder('10', '技术', [
+        bm('100', 'React 文档'),
+        bm('101', 'Vue 文档'),
+      ]),
+      folder('20', '娱乐', [bm('200', 'B站')]),
+    ]),
+    folder('2', '其他书签', [bm('300', '随便')]),
+  ];
+  // 即使全部折叠，搜 "react" 必须穿透根与父文件夹找到目标，并剪掉无关分支
+  const out = flattenVisibleTree(roots, [], 'react');
+  assert.deepEqual(
+    out.map((v) => ({ id: v.node.id, depth: v.depth })),
+    [
+      { id: '1', depth: 0 },
+      { id: '10', depth: 1 },
+      { id: '100', depth: 2 },
+    ],
+  );
+});
+
+ok('过滤支持匹配 URL 域名/路径', () => {
+  const roots: BNode[] = [
+    folder('1', '书签栏', [
+      { id: '100', title: '首页', url: 'https://github.com/xalor888/markai', syncing: false },
+      { id: '101', title: '其它', url: 'https://example.com', syncing: false },
+    ]),
+  ];
+  const out = flattenVisibleTree(roots, [], 'github.com');
+  assert.deepEqual(
+    out.map((v) => v.node.id),
+    ['1', '100'],
+  );
+});
+
+ok('过滤命中文件夹名：展开并保留其全部子孙', () => {
+  const roots: BNode[] = [
+    folder('1', '书签栏', [
+      folder('10', 'AI 工具', [bm('100', 'ChatGPT'), bm('101', 'Claude')]),
+      folder('20', '音乐', [bm('200', 'Spotify')]),
+    ]),
+  ];
+  const out = flattenVisibleTree(roots, [], 'ai 工具');
+  assert.deepEqual(
+    out.map((v) => v.node.id),
+    ['1', '10', '100', '101'],
+  );
+});
+
+ok('过滤无匹配返回空数组（不留空根文件夹）', () => {
+  const roots: BNode[] = [folder('1', '书签栏', [bm('100', 'React')])];
+  assert.deepEqual(flattenVisibleTree(roots, ['1'], '不存在的关键词'), []);
+});
+
+ok('非过滤模式只展开 expandedIds 里的文件夹', () => {
+  const roots: BNode[] = [
+    folder('1', '书签栏', [folder('10', '技术', [bm('100', 'React')]), bm('11', '首页')]),
+    folder('2', '其他书签', [bm('200', '隐')]),
+  ];
+  const out = flattenVisibleTree(roots, ['1'], '');
+  assert.deepEqual(
+    out.map((v) => v.node.id),
+    ['1', '10', '11', '2'],
+  );
+});
+
+ok('resolveTreeRenderLimit：目标超出 800 行帽时自动扩展到覆盖该行', () => {
+  const visible = Array.from({ length: 1700 }, (_, i) => ({
+    node: bm(`n-${i}`, `Item ${i}`),
+    depth: 1,
+  }));
+  assert.equal(resolveTreeRenderLimit(visible, 800, 800, ['n-10']), 800);
+  assert.equal(resolveTreeRenderLimit(visible, 800, 800, ['n-800']), 1600);
+  assert.equal(resolveTreeRenderLimit(visible, 800, 800, ['n-1650']), 2400);
+  assert.equal(resolveTreeRenderLimit(visible, 800, 800, [null, 'missing']), 800);
 });
 
 console.log(`\n✓ sidebar：${passed} 项全部通过`);

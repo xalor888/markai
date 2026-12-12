@@ -26,6 +26,9 @@ export const DeletionCard = memo(function DeletionCard({ proposals }: { proposal
   // 连点同一行 5 次会全部放行，发 5 次 confirmDeletions（靠 store 兜底才没删两次）。
   const busyGuard = useRef(createBusyGuard());
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  // 批量「确认删除」的同步防连点锁：与单行删除互斥，防止双击并发提交同一批提议
+  const bulkBusyRef = useRef(false);
+  const [confirming, setConfirming] = useState(false);
   // 记录已见过的提议 id，仅对"新增"提议默认勾选，不覆盖用户手动取消的选择
   const seenIds = useRef(new Set<string>());
 
@@ -59,8 +62,22 @@ export const DeletionCard = memo(function DeletionCard({ proposals }: { proposal
    * 所以同一行可以反复点、不同行可以连续点。
    */
   const removeOne = (id: string) => {
+    if (bulkBusyRef.current) return;
     // 失败提示由 store 统一 toast；这里只保证按钮一定解锁（不被 rejection 打断）
     runExclusive(busyGuard.current, id, () => confirmDeletions([id]), setBusyIds);
+  };
+
+  /** 批量确认删除：同步锁防双击，并在 finally 解锁保证失败后可重试 */
+  const confirmBulk = () => {
+    if (bulkBusyRef.current) return;
+    const ids = pendingIds.filter((id) => checked.has(id));
+    if (ids.length === 0) return;
+    bulkBusyRef.current = true;
+    setConfirming(true);
+    void confirmDeletions(ids).finally(() => {
+      bulkBusyRef.current = false;
+      setConfirming(false);
+    });
   };
 
   const pendingIds = pending.map((p) => p.id);
@@ -104,7 +121,7 @@ export const DeletionCard = memo(function DeletionCard({ proposals }: { proposal
             <div className="mt-px">
               <Checkbox
                 checked={checked.has(p.id) && p.status === 'pending'}
-                disabled={p.status !== 'pending'}
+                disabled={p.status !== 'pending' || confirming}
                 onCheckedChange={() => toggle(p.id)}
                 aria-label={`选择删除 ${p.title}`}
               />
@@ -134,7 +151,7 @@ export const DeletionCard = memo(function DeletionCard({ proposals }: { proposal
                   e.stopPropagation();
                   removeOne(p.id);
                 }}
-                disabled={busyIds.has(p.id)}
+                disabled={confirming || busyIds.has(p.id)}
                 className="flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
                 title="立即删除这一项（无需再勾选）"
                 aria-label={`删除 ${p.title}`}
@@ -165,17 +182,15 @@ export const DeletionCard = memo(function DeletionCard({ proposals }: { proposal
           <Button
             size="sm"
             variant="destructive"
-            disabled={checkedPending === 0}
-            onClick={() => {
-              // 只提交仍为 pending 的勾选项，避免把已执行/已放弃的旧 id 误传
-              void confirmDeletions(pendingIds.filter((id) => checked.has(id)));
-            }}
+            disabled={checkedPending === 0 || confirming}
+            onClick={confirmBulk}
           >
-            确认删除（{checkedPending}）
+            {confirming ? '执行中…' : `确认删除（${checkedPending}）`}
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            disabled={confirming}
             onClick={() => {
               resolveDeletions(pending.map((p) => [p.id, 'declined']));
             }}

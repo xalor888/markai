@@ -306,7 +306,7 @@ export function IdeaPanel() {
       open={open}
       onOpenChange={setOpen}
       title="点子"
-      description="观察你的书签库，提几个现在就能做的事。点「开始」会让 Agent 接着做，删除仍需你确认。"
+      description="扫描当前书签库生成可执行建议。点「开始」将指令发给 Agent，删除前仍需确认。"
       width="w-[460px]"
       testId="idea-panel"
       footer={
@@ -320,7 +320,7 @@ export function IdeaPanel() {
             title="不带固定任务，让 Agent 自己判断这个库该先做什么"
           >
             <Sparkles className="h-3 w-3" />
-            看看这个库
+            整体分析书签库
           </Button>
           <div className="flex items-center gap-1.5">
             <Button
@@ -391,12 +391,12 @@ export function IdeaPanel() {
         {loading && ideas.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-8 text-2xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            正在看书签库…
+            正在扫描书签库…
           </div>
         ) : clean ? (
           <div className="flex flex-col items-center gap-2 py-8 text-center">
             <Sparkles className="h-6 w-6 text-accent/60" />
-            <p className="text-xs font-medium">库很干净</p>
+            <p className="text-xs font-medium">暂无新建议</p>
             <p className="max-w-[280px] text-2xs leading-4 text-muted-foreground">
               {/*
                * 这句话以前是写死的「没有发现重复、空文件夹或长期未打开的书签」，

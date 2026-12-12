@@ -17917,7 +17917,7 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
     const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
     const src = readFileSync(resolve(srcDir, 'components/chat/chat-panel.tsx'), 'utf8');
     assert.match(src, /data-testid="habit-candidate"/, '缺少稳定锚点');
-    assert.match(src, /要我记住这句话吗/, '必须先问，不能悄悄写进记忆');
+    assert.match(src, /写入长期记忆？/, '必须先问，不能悄悄写进记忆');
     assert.match(src, /onDeclineHabit\(habit\.text\)/, '"不用"必须真的写入拒绝列表');
   });
 

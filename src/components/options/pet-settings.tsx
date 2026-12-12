@@ -58,7 +58,7 @@ export function PetSettingsSection() {
       icon={Cat}
       title="宠物"
       description="宠物显示在完整页和侧边栏角落，会随状态换表情。"
-      keywords="宠物 精灵 pet 动画 表情 眼睛 跟随 碎碎念 陪伴"
+      keywords="宠物 精灵 pet 动画 表情 眼睛 跟随 提示"
     >
       <SettingRow
         label="预览"
@@ -147,8 +147,8 @@ export function PetSettingsSection() {
         nested
       />
       <ToggleRow
-        label="主动碎碎念"
-        keywords="碎碎念 说话 提示 chatter speak"
+        label="主动提示"
+        keywords="提示 说话 气泡 chatter speak"
         checked={chatter}
         disabled={!enabled}
         onCheckedChange={(v) => void update({ chatter: v })}

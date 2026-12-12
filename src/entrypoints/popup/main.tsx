@@ -347,7 +347,7 @@ function PopupApp() {
             </span>
           </div>
           <p className="mt-2 line-clamp-2 text-2xs leading-4 break-words text-muted-foreground">
-            {lastText || '还没有对话记录。打开管理页，开始与 Agent 对话吧。'}
+            {lastText || '暂无对话记录。打开完整管理页可发起对话。'}
           </p>
         </button>
 
@@ -356,7 +356,7 @@ function PopupApp() {
           <div className="rounded-xl border border-accent/30 bg-accent-muted p-3">
             <p className="text-xs font-medium text-accent">AI 服务尚未配置</p>
             <p className="mt-1 text-2xs leading-4 text-muted-foreground">
-              配置 API Key 与模型后，Agent 才能开始工作。
+              需先填写 API Key 和模型，才能使用对话与自动归类。
             </p>
             <Button size="sm" variant="default" className="mt-2 w-full" onClick={openOptions}>
               去配置
@@ -403,7 +403,7 @@ function PopupApp() {
         </div>
       </div>
       <div className="border-t border-border bg-card px-3 py-2 text-center text-2xs text-muted-foreground/70">
-        Ctrl+Shift+M 随时打开侧边栏
+        快捷键 Ctrl+Shift+M 打开侧边栏
       </div>
     </div>
   );

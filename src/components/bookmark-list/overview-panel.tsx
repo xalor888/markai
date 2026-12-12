@@ -234,7 +234,7 @@ export function OverviewPanel({
 
   const summary =
     insights.total === 0
-      ? '书签库还是空的。收藏任意页面后，我会把它接进来。'
+      ? '书签库为空。收藏页面后会显示在这里。'
       : `书签库有 ${insights.total} 条，${recentCount > 0 ? `${recentLabel} ${recentCount} 条` : '最近没有新增'}；${
           insights.duplicateGroups > 0
             ? `${insights.duplicateGroups} 组重复链接可以合并`
@@ -281,16 +281,16 @@ export function OverviewPanel({
     suggestions.push({
       icon: Wand2,
       title: `${recentLabel} ${recentCount} 条还没归类`,
-      body: '趁热整理比攒到几百条再动手容易得多。',
-      action: '交给我',
+      body: '按收藏时间列出近期新增，先出归类计划，确认后移动。',
+      action: '开始整理',
       run: () => askAgent(organizePrompt),
     });
   }
   if (suggestions.length === 0) {
     suggestions.push({
       icon: ShieldCheck,
-      title: '书签库很干净',
-      body: '没有重复链接与空文件夹；可以定期体检一次。',
+      title: '未发现重复或空文件夹',
+      body: '当前无重复链接和空文件夹，死链需在体检中单独发起网络检测。',
       action: '打开体检',
       run: () => setInsightsOpen(true),
     });
@@ -375,7 +375,7 @@ export function OverviewPanel({
                     else onShowToday();
                   }}
                 >
-                  {weeklyReview.hasIssues ? '交给 Agent 收尾' : '看看本周新增'}
+                  {weeklyReview.hasIssues ? '生成本周处理计划' : '查看本周新增'}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setWeeklyDismissed(true)}>
                   知道了
@@ -523,7 +523,7 @@ export function OverviewPanel({
                 <BookmarkPlus className="h-4 w-4 text-muted-foreground/60" />
                 <p className="text-xs text-muted-foreground">还没有整理记录</p>
                 <p className="text-2xs text-muted-foreground/70">
-                  收藏新页面后，我会在这里记下每一条去了哪。
+                  开启自动整理后，新收藏书签的归类记录会显示在这里。
                 </p>
               </div>
             ) : (
@@ -567,7 +567,7 @@ export function OverviewPanel({
           <section className="self-start rounded-2xl border border-border bg-card p-4">
             <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <Sparkles className="h-3.5 w-3.5 text-accent" />
-              管家建议
+              待处理建议
             </h3>
             <ul className="space-y-2">
               {suggestions.slice(0, 3).map((s) => (

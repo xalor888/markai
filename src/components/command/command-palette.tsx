@@ -155,7 +155,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         id: 'action:view-overview',
         kind: 'action',
         title: '书签概览',
-        subtitle: '库的状态、管家建议与最近整理',
+        subtitle: '数量统计、待处理建议与最近整理',
         iconKey: 'overview',
         run: () => view('overview'),
       },

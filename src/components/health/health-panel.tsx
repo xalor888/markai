@@ -110,7 +110,7 @@ export function HealthPanel() {
                 : report
                   ? report.issues.length === 0
                     ? '没有发现问题'
-                    : `${report.issues.length} 个问题，其中 ${fixable.length} 个可一键修复`
+                    : `${report.issues.length} 个问题，其中 ${fixable.length} 个可自动修复`
                   : '尚未检查'}
             </p>
           </div>

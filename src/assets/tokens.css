@@ -1,0 +1,99 @@
+/* ── MarkAI 统一视觉系统（四入口共享）──
+ *
+ * 目标：popup / options / sidepanel / page 共用同一套尺寸、圆角、层级与表面约定。
+ * 约束：
+ *  · 常规表面零 backdrop-filter、零无限循环动画（守住 PR #7 的性能基线）；
+ *  · 层级靠 1px 实线边框与中性冷灰底色差拉开，只有浮层（弹窗/菜单/命令面板）用投影；
+ *  · 动效仅作用于状态变化（color / border-color / background-color / opacity / transform）。
+ */
+
+:root {
+  /* ── 布局与尺寸标尺 ── */
+  --mk-header-h: 3rem;        /* 48px：四入口统一顶栏高度 */
+  --mk-control-h-sm: 1.75rem; /* 28px：紧凑按钮 / 标签 */
+  --mk-control-h: 2rem;       /* 32px：标准输入 / 下拉 / 按钮 */
+  --mk-control-h-lg: 2.25rem; /* 36px：主操作按钮 */
+
+  /* ── 间距标尺（4px 网格） ── */
+  --mk-space-1: 0.25rem;
+  --mk-space-2: 0.5rem;
+  --mk-space-3: 0.75rem;
+  --mk-space-4: 1rem;
+  --mk-space-5: 1.25rem;
+  --mk-space-6: 1.5rem;
+
+  /* ── 语义圆角（映射到 main.css 四档标尺） ── */
+  --mk-radius-badge: var(--radius-xs);   /* 4px：徽标 / 键帽 */
+  --mk-radius-control: var(--radius-sm); /* 6px：按钮 / 输入 / 导航项 */
+  --mk-radius-card: var(--radius-lg);    /* 10px：卡片 / 分组面板 / 提示块 */
+  --mk-radius-dialog: var(--radius-xl);  /* 12px：模态框 / 命令面板 */
+
+  /* ── 表面与层级 ── */
+  --mk-surface-canvas: var(--color-background);
+  --mk-surface-panel: var(--color-card);
+  --mk-surface-subtle: var(--color-muted);
+  --mk-elevation-flat: none;
+  --mk-elevation-popover: var(--shadow-lg);
+}
+
+/* ── 四入口统一顶栏 ── */
+.mk-topbar {
+  height: var(--mk-header-h);
+  min-height: var(--mk-header-h);
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--mk-surface-panel);
+}
+
+/* ── 统一内容卡片（不透明、1px 边框、零模糊） ── */
+.mk-surface-card {
+  border-radius: var(--mk-radius-card);
+  border: 1px solid var(--color-border);
+  background-color: var(--mk-surface-panel);
+  box-shadow: var(--mk-elevation-flat);
+}
+
+/* 可点击卡片：仅在状态变化时做 120ms 颜色过渡 */
+.mk-surface-interactive {
+  transition:
+    border-color var(--mk-dur-1) var(--mk-ease),
+    background-color var(--mk-dur-1) var(--mk-ease);
+}
+.mk-surface-interactive:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 36%, var(--color-border));
+  background-color: color-mix(in srgb, var(--color-muted) 45%, var(--mk-surface-panel));
+}
+
+/* 强调态提示块（未配置提醒 / 引导 / 暂存确认） */
+.mk-surface-accent {
+  border-radius: var(--mk-radius-card);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, transparent);
+  background-color: color-mix(in srgb, var(--color-accent-muted) 72%, var(--mk-surface-panel));
+}
+
+/* 分组眉标（设置侧栏分组 / 弹窗区块标题 / 面板子标题） */
+.mk-section-eyebrow {
+  font-size: var(--text-2xs);
+  line-height: var(--text-2xs--line-height);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: color-mix(in srgb, var(--color-muted-foreground) 78%, transparent);
+}
+
+/* 统一快捷键键帽 */
+.mk-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--mk-radius-badge);
+  border: 1px solid var(--color-border);
+  background-color: color-mix(in srgb, var(--color-muted) 75%, var(--mk-surface-panel));
+  padding: 0.125rem 0.375rem;
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  line-height: 1;
+  font-weight: 500;
+  color: var(--color-muted-foreground);
+}

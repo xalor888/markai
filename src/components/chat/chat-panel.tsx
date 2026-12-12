@@ -1434,7 +1434,7 @@ function EmptyState({
             type="button"
             data-testid="agent-digest"
             onClick={() => document.dispatchEvent(new CustomEvent('markai:open-organize-log'))}
-            className="group flex w-full items-center gap-2.5 rounded-xl border border-border bg-muted/30 p-2.5 text-left transition-colors hover:border-accent/30 hover:bg-muted/50"
+            className="mk-surface-card mk-surface-interactive group flex w-full items-center gap-2.5 p-2.5 text-left"
           >
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent-muted text-accent">
               <Wand2 className="h-3 w-3" />
@@ -1458,7 +1458,7 @@ function EmptyState({
            */
           <div
             data-testid="pet-suggestion"
-            className="rounded-xl border border-accent/25 bg-accent-muted/60 p-3 text-left"
+            className="mk-surface-accent p-3 text-left"
           >
             <p className="flex items-center gap-1.5 text-2xs font-medium text-accent">
               <Sparkles className="h-3 w-3" />
@@ -1481,7 +1481,7 @@ function EmptyState({
            * 习惯候选：一次只问一条，且必须能拒绝。
            * 拒绝要真的生效（30 天内不再问），否则"可以拒绝"只是摆设。
            */
-          <div data-testid="habit-candidate" className="rounded-xl border border-border bg-card p-3 text-left">
+          <div data-testid="habit-candidate" className="mk-surface-card p-3 text-left">
             <p className="text-2xs leading-4 text-muted-foreground">写入长期记忆？</p>
             <p className="mt-1 text-xs leading-5 text-foreground">「{habit.text}」</p>
             <div className="mt-2 flex items-center gap-1.5">
@@ -1513,7 +1513,7 @@ function EmptyState({
               disabled={chip.disabled}
               onClick={() => start(chip.prompt)}
               title={!configured ? '请先配置 AI 服务' : chip.title}
-              className="group flex w-full items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5 text-left transition-colors hover:border-accent/40 hover:bg-muted/40 disabled:pointer-events-none disabled:opacity-40"
+              className="mk-surface-card mk-surface-interactive group flex w-full items-center gap-2.5 px-3 py-2.5 text-left disabled:pointer-events-none disabled:opacity-40"
             >
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent-muted text-accent">
                 <chip.icon className="h-3.5 w-3.5" />

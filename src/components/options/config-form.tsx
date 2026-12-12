@@ -465,7 +465,7 @@ export function ConfigForm() {
     return (
       <div className="space-y-3" aria-busy="true">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="h-32 animate-pulse rounded-xl border border-border bg-card" />
+          <div key={i} className="mk-surface-card h-32" />
         ))}
         <p className="text-center text-2xs text-muted-foreground">正在读取设置…</p>
       </div>
@@ -635,9 +635,9 @@ export function ConfigForm() {
   return (
     <div className="space-y-5">
       {needsSetup && !settingsQuery && (
-        <div className="rounded-lg border border-accent/25 bg-accent-muted/50 p-4">
+        <div className="mk-surface-accent p-4">
           <div className="flex items-start gap-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.35)]">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-accent text-accent-foreground">
               <Sparkles className="h-3.5 w-3.5" />
             </span>
             <div className="min-w-0">

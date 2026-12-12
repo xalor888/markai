@@ -374,7 +374,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             spellCheck={false}
             className="h-12 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
           />
-          <kbd className="hidden shrink-0 rounded-md border border-border bg-card/60 px-1.5 py-0.5 text-2xs text-muted-foreground sm:block">
+          <kbd className="mk-kbd hidden shrink-0 sm:inline-flex">
             Esc
           </kbd>
         </div>

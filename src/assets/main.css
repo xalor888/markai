@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import './tokens.css';
 
 /* 深色模式使用 class 策略（html.dark） */
 @custom-variant dark (&:is(.dark *));
@@ -7,22 +8,19 @@
   /* ── 色彩系统：Slate 石板灰主色，零紫色、零品红 ──
      浅色与深色必须同一色系：历史上深色主题偏紫（#0f0911 / #16111c），
      与浅色的 Slate 铁律不一致，两套主题放在一起像两个产品。现已统一为冷灰。 */
-  --color-background: #f7f8fa;
+  --color-background: #f6f7f9;
   --color-foreground: #101828;
   --color-card: #ffffff;
   --color-card-foreground: #101828;
-  --color-muted: #eef1f5;
-  /* 助手气泡底色：介于 card(#fff) 与 muted(#eef1f5) 之间的一档，
+  --color-muted: #eef0f4;
+  /* 助手气泡底色：介于 card(#fff) 与 muted(#eef0f4) 之间的一档，
      用半透明 opacity 在深色模式下几乎看不出来，所以单独给一个实心 token */
   --color-bubble: #f2f4f8;
   /* 小字号（11~12px）需要比 #64748b 更高的对比才不显脏。
-     取值按「玻璃卡片最透时仍达 AA」校准：设置页的卡片是半透明的，
-     沿用实心白卡上的 #5a6572 会在透底时掉到 4.3:1。
-     设置页舞台现在有较饱和的色块（紫 90%），卡片 80% 时 #525c69 只剩 4.7:1，
-     再往下压到 #484f5b 才在 0.8 卡片上留出 5.7:1 的余量。 */
-  --color-muted-foreground: #3f4753;
-  --color-border: #e4e8ee;
-  --color-input: #c8d0da;
+     取值按「玻璃浮层最透（68%）时仍达 WCAG AA」校准。 */
+  --color-muted-foreground: #424b57;
+  --color-border: #e2e6ed;
+  --color-input: #cbd2dd;
   --color-ring: #4f46e5;
 
   /* 强调色：Indigo 靛蓝（低饱和点缀），与 ring 同值避免焦点环与强调色打架 */
@@ -123,15 +121,15 @@
 
 /* ── 深色模式 token（冷灰，与浅色同色系）── */
 .dark {
-  --color-background: #0e1116;
-  --color-foreground: #e3e8ef;
-  --color-card: #151a21;
-  --color-card-foreground: #e3e8ef;
-  --color-muted: #1c222b;
-  --color-bubble: #1a2029;
-  --color-muted-foreground: #98a3b2;
-  --color-border: #262d38;
-  --color-input: #38414f;
+  --color-background: #0d1016;
+  --color-foreground: #e5eaf0;
+  --color-card: #141922;
+  --color-card-foreground: #e5eaf0;
+  --color-muted: #1c222d;
+  --color-bubble: #19202a;
+  --color-muted-foreground: #99a4b4;
+  --color-border: #252d3a;
+  --color-input: #374151;
   --color-ring: #818cf8;
   /*
    * 深色下 accent 提亮到 #818cf8：原来的 #6366f1 作为**文字色**在 #0e1116 上只有约 4.0:1，

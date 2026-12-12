@@ -56,26 +56,10 @@ function IdeaCard({
   return (
     <article
       data-testid={`idea-card-${idea.id}`}
-      /*
-       * 卡片用玻璃层：面板本身是 .mk-glass-2，卡片如果还是实心 bg-card，
-       * 就会变成"玻璃上贴一张白纸"——面板的折射在卡片处断掉。
-       * 这里用半透明底 + 内高光，让卡片的边缘也有厚度。
-       */
-      className={cn(
-        'group relative overflow-hidden rounded-[12px] p-3 transition-colors',
-        'border border-white/55 bg-card/45 backdrop-blur-sm',
-        'shadow-[inset_0_1px_0_rgb(255_255_255/0.75),0_1px_2px_rgb(16_24_40/0.05)]',
-        'hover:border-accent/45 hover:bg-card/60',
-        'dark:border-white/10 dark:bg-white/[0.055] dark:hover:border-accent/40 dark:hover:bg-white/[0.08]',
-      )}
+      className="mk-surface-card mk-surface-interactive group relative p-3"
     >
-      {/* 左上角镜面：和设置页卡片同一套语言，玻璃才像同一块材质 */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.5),transparent_46%)] dark:bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.08),transparent_46%)]"
-      />
       <div className="flex items-start gap-2">
-        <span className="relative mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-white/60 bg-card/70 text-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.9)] dark:border-white/12 dark:bg-white/[0.08]">
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-accent-muted text-accent">
           {idea.source === 'model' ? <Sparkles className="h-3 w-3" /> : <Lightbulb className="h-3 w-3" />}
         </span>
         <div className="min-w-0 flex-1">
@@ -351,17 +335,13 @@ export function IdeaPanel() {
          */}
         {profile.total > 0 && (
           <div
-            className="relative overflow-hidden rounded-[12px] border border-white/55 bg-card/40 px-3 py-2.5 backdrop-blur-sm dark:border-white/10 dark:bg-white/[0.05]"
+            className="mk-surface-card px-3 py-2.5"
             data-testid="idea-library-profile"
           >
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.45),transparent_46%)] dark:bg-[radial-gradient(120%_80%_at_0%_0%,rgb(255_255_255/0.07),transparent_46%)]"
-            />
-            <p className="relative text-2xs leading-4 text-muted-foreground" data-testid="idea-library-line">
+            <p className="text-2xs leading-4 text-muted-foreground" data-testid="idea-library-line">
               {profileLine}
             </p>
-            <dl className="relative mt-2 grid grid-cols-4 gap-2 text-center">
+            <dl className="mt-2 grid grid-cols-4 gap-2 text-center">
               {[
                 { label: '重复', value: profile.duplicateExtra, warn: profile.duplicateExtra > 0 },
                 { label: '一年没开', value: profile.staleCount, warn: profile.staleCount > 0 },

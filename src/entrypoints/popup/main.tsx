@@ -239,7 +239,7 @@ function PopupApp() {
       </header>
 
       {/* 最常用动作放在首屏：不夹在几张状态卡中间，也不等用户滚到按钮才看见 */}
-      <div className="border-b border-border bg-card px-3.5 py-2.5">
+      <div className="border-b border-border bg-card px-3 py-2">
         <Button
           variant="default"
           className="w-full"
@@ -258,7 +258,7 @@ function PopupApp() {
         {saveError && <p className="mt-1.5 text-center text-2xs text-destructive">{saveError}</p>}
       </div>
 
-      <div className="flex-1 space-y-2.5 p-3.5">
+      <div className="flex-1 space-y-2 p-3">
         {/* Agent 处理中提示 */}
         {taskRunning && (
           <div className="mk-surface-accent flex items-center gap-2 px-3 py-2">
@@ -270,7 +270,7 @@ function PopupApp() {
         {/* 待办卡片 */}
         <div
           data-testid="popup-pending"
-          className="mk-surface-card p-3"
+          className="mk-surface-card p-2.5"
         >
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-destructive/10 text-destructive">
@@ -309,7 +309,7 @@ function PopupApp() {
           type="button"
           data-testid="popup-organize"
           onClick={() => openFullPage('#organize')}
-          className="mk-surface-card mk-surface-interactive w-full p-3 text-left"
+          className="mk-surface-card mk-surface-interactive w-full p-2.5 text-left"
           title="查看整理记录（动了哪些书签、能否重试）"
         >
           <div className="flex items-center gap-2">
@@ -335,7 +335,7 @@ function PopupApp() {
         <button
           type="button"
           onClick={() => openFullPage()}
-          className="mk-surface-card mk-surface-interactive w-full p-3 text-left"
+          className="mk-surface-card mk-surface-interactive w-full p-2.5 text-left"
           title="打开完整管理页"
         >
           <div className="flex items-center gap-2">
@@ -353,7 +353,7 @@ function PopupApp() {
 
         {/* 未配置提示 */}
         {!aiConfigured && (
-          <div className="mk-surface-accent p-3">
+          <div className="mk-surface-accent p-2.5">
             <p className="text-xs font-medium text-accent">AI 服务尚未配置</p>
             <p className="mt-1 text-2xs leading-4 text-muted-foreground">
               需先填写 API Key 和模型，才能使用对话与自动归类。

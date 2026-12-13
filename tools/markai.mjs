@@ -157,7 +157,10 @@ switch (command) {
   case 'path': {
     const id = rest[1];
     if (!id) fail('用法：markai path <id>', 2);
-    print((await call('get_folder_path', { id })).result);
+    // 工具的入参字段是 `bookmarkId`（见 src/lib/ai/tools.ts 的 getPathSchema）。
+    // 这里曾写成 `{ id }`，于是 `markai path` 从 CLI 诞生起就一直报
+    // 「参数不合法：expected string, received undefined」——一条从没成功过的命令。
+    print((await call('get_folder_path', { bookmarkId: id })).result);
     break;
   }
   case 'stats':

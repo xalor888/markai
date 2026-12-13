@@ -93,6 +93,41 @@ await ok('CLI 的每个子命令都对应真实存在的工具', async () => {
   }
 });
 
+/*
+ * `markai path <id>` 从 CLI 诞生起就是坏的：CLI 传 `{ id }`，而工具的
+ * `getPathSchema` 要的是 `bookmarkId`，于是每次都报
+ * 「参数不合法：expected string, received undefined」——一条从没成功过的命令。
+ *
+ * 只校验"工具存在"挡不住这种错误：名字对、形状错，照样 100% 失败。
+ * 这里直接把「CLI 里 get_folder_path 的键名」与「schema 里的字段名」对齐。
+ */
+await ok('CLI 的 path 命令用 bookmarkId（与 getPathSchema 一致）', async () => {
+  const src = readFileSync(CLI, 'utf8');
+  const schema = TOOLS_SRC.match(/const getPathSchema = z\.object\(\{ ([^}]+) \}\)/);
+  assert.ok(schema, '工具里应有 getPathSchema');
+  const fields = [...schema[1].matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map((m) => m[1]);
+  assert.ok(fields.includes('bookmarkId'), `getPathSchema 的字段变了：${fields.join('/')}`);
+
+  const callSite = src.match(/call\('get_folder_path', \{ ([^}]+) \}\)/);
+  assert.ok(callSite, 'CLI 里应有 get_folder_path 调用');
+  /*
+   * 同时认 `{ bookmarkId: id }` 与 `{ id }` 两种写法。
+   * 曾只匹配带冒号的键，于是 `{ id }` 这种简写一个键都提取不到，循环空转 → 测试恒绿。
+   * 红-绿验证时正是这样漏掉的：把修复改回去，用例仍然"通过"。
+   */
+  const keys = [
+    ...[...callSite[1].matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map((m) => m[1]),
+    ...[...callSite[1].matchAll(/([,{]\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*[,}])/g)].map((m) => m[2]),
+  ];
+  assert.ok(keys.length > 0, '没能从 get_folder_path 调用里提取出任何参数名');
+  for (const key of keys) {
+    assert.ok(
+      fields.includes(key),
+      `CLI 传给 get_folder_path 的字段「${key}」不在 schema 里（${fields.join('/')}）`,
+    );
+  }
+});
+
 console.log('\n[C3] Skill 文档不撒谎');
 
 await ok('SKILL.md 存在且带 frontmatter', async () => {

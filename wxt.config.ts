@@ -1,11 +1,33 @@
+import { cp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defineConfig } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
+
+/**
+ * 把 tools/ 下的桥脚本同步进 public/tools/，构建时随扩展一起打包。
+ *
+ * 为什么要打包进扩展：MV3 无法自己拉起系统进程，唯一能操作书签的通道是本机桥；
+ * 用户装完扩展后如果手里没有 `markai-bridge.mjs`，提示词里的第一条命令就没法跑。
+ *
+ * 为什么用复制而不是提交一份副本到 public/：两份文件迟早分叉——
+ * 改了 tools/ 却忘了同步 public/，发布出去的就是旧脚本。这里每次构建前强制覆盖。
+ */
+async function syncBridgeScripts() {
+  const from = join(process.cwd(), 'tools');
+  const to = join(process.cwd(), 'public', 'tools');
+  await mkdir(to, { recursive: true });
+  for (const name of ['markai-bridge.mjs', 'markai.mjs', 'install-skill.mjs']) {
+    await cp(join(from, name), join(to, name));
+  }
+}
 
 // ── MarkAI 智能书签 Agent：WXT 配置 ──
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
+  hooks: {
+    'build:before': syncBridgeScripts,
+  },
   manifest: {
     name: 'MarkAI',
     description: '浏览器书签管理扩展：用对话整理分类、排查重复与失效链接，删除前逐条确认。',
@@ -41,8 +63,13 @@ export default defineConfig({
   vite: () => ({
     plugins: [tailwindcss()],
     define: {
-      __MARKAI_BRIDGE_PATH__: JSON.stringify(join(process.cwd(), 'tools', 'markai-bridge.mjs')),
-      __MARKAI_CLI_PATH__: JSON.stringify(join(process.cwd(), 'tools', 'markai.mjs')),
+      // 只注入仓库内相对路径，绝不注入构建机的绝对路径。
+      // 发布包由 CI runner 构建，若写成 join(process.cwd(), …)，
+      // 产物里就会烙进 /home/runner/work/… 这种用户机器上不存在的路径，
+      // 设置页「复制给 AI 的提示词」粘出去第一步就 ENOENT。
+      // 需要绝对路径时由用户在设置页填 bridgePath（优先级更高）。
+      __MARKAI_BRIDGE_PATH__: JSON.stringify('tools/markai-bridge.mjs'),
+      __MARKAI_CLI_PATH__: JSON.stringify('tools/markai.mjs'),
     },
   }),
 });

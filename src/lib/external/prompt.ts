@@ -246,6 +246,16 @@ function buildZhPrompt(
   const baseUrl = `http://127.0.0.1:${port}`;
   const startCmd = `node ${qBridge} --ensure --token ${token} --port ${port} && curl -sf ${baseUrl}/health`;
   const selfCheckCmd = `node ${qCli} --token ${token} --port ${port} stats`;
+  /** 桥脚本可能是相对路径（用户从 MarkAI 仓库里跑），也可能是绝对路径（从 Release 下载后跑） */
+  const bridgeIsAbsolute = bridgePath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(bridgePath);
+  const locateHint = bridgeIsAbsolute
+    ? ''
+    : [
+        '',
+        `> 说明：上面用的是相对路径 \`${bridgePath}\`。它相对于 **MarkAI 仓库根目录**；`,
+        '> 如果你不在该目录，请先 `cd` 过去，或从同版本的 GitHub Release 里下载',
+        '> `markai-bridge.mjs` / `markai.mjs` 放到任意目录，再把下面命令里的路径换成绝对路径。',
+      ].join('\n');
   const toolLines = EXTERNAL_TOOL_DOCS.map(
     (t) => `- ${t.name} [${permTag(t.permission, 'zh')}]：${t.zh}`,
   ).join('\n');
@@ -256,6 +266,7 @@ function buildZhPrompt(
   return [
     `先跑这一条命令启动 MarkAI 本机桥并确认就绪（Chrome MV3 扩展无法自动拉起系统进程，--ensure 会让桥后台常驻且可安全重复执行）：`,
     startCmd,
+    locateHint,
     '',
     `你现在可以通过 MarkAI 本机桥（${baseUrl}）操作我 Chrome 里的书签。`,
     '',
@@ -307,6 +318,16 @@ function buildEnPrompt(
   const baseUrl = `http://127.0.0.1:${port}`;
   const startCmd = `node ${qBridge} --ensure --token ${token} --port ${port} && curl -sf ${baseUrl}/health`;
   const selfCheckCmd = `node ${qCli} --token ${token} --port ${port} stats`;
+  /** the bridge script may be relative (MarkAI repo) or absolute (downloaded from a Release) */
+  const bridgeIsAbsolute = bridgePath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(bridgePath);
+  const locateHint = bridgeIsAbsolute
+    ? ''
+    : [
+        '',
+        `> Note: the path above (\`${bridgePath}\`) is relative to the **MarkAI repo root**.`,
+        '> If you are elsewhere, cd there first, or download `markai-bridge.mjs` / `markai.mjs`',
+        '> from the matching GitHub Release into any directory and use its absolute path instead.',
+      ].join('\n');
   const toolLines = EXTERNAL_TOOL_DOCS.map(
     (t) => `- ${t.name} [${permTag(t.permission, 'en')}]: ${t.en}`,
   ).join('\n');
@@ -317,6 +338,7 @@ function buildEnPrompt(
   return [
     `Run this command first to start and verify the local MarkAI bridge (Chrome MV3 extensions cannot auto-spawn OS processes; --ensure runs the bridge detached in the background and is safe to re-run):`,
     startCmd,
+    locateHint,
     '',
     `You can now inspect and organize my Chrome bookmarks via the local MarkAI bridge at ${baseUrl}.`,
     '',

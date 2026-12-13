@@ -289,6 +289,51 @@ try {
     });
   }
 
+  console.log('\n[B7] 并发长轮询');
+  await ok('两条并发 /next 都能领到请求（waiter 不能是单槽）', async () => {
+    // 真实场景：options 页与 Service Worker 各起一条循环，或 Chrome 重启后
+    // 旧连接未断开。此前 waiter 只存最后一个，先挂起的那条永远等不到 finish，
+    // 请求卡在 inbox 里 —— /health 的 pending/queued 一直涨，调用超时。
+    // 顺序必须是「先挂 A → 再开 B → 再发调用」：
+    // 这样 A 已经被 B 覆盖过，随后入队的请求只有真正排队唤醒才推得出去。
+    // 若先发调用再挂 B，A 早就在入队那一刻被唤醒了，测不出覆盖。
+    const hangA = fetch(`${BASE}/next`, { headers: { Authorization: `Bearer ${TOKEN}` } }).then((r) =>
+      r.status === 204 ? null : r.json(),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    const hangB = fetch(`${BASE}/next`, { headers: { Authorization: `Bearer ${TOKEN}` } }).then((r) =>
+      r.status === 204 ? null : r.json(),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+
+    // 此时 A 挂起、B 也挂起；单槽实现里 A 已被丢弃
+    const calls = [1, 2].map(() =>
+      fetch(`${BASE}/v1/call`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ tool: 'stats', args: {} }),
+      }),
+    );
+
+    // 关键断言：两条挂起的长轮询都要**很快**拿到活。
+    // 单槽实现下 A 会被 B 覆盖，只能等到 25s 的 HOLD 超时才变 204；
+    // 用 5s 的 race 把它抓成"超时"而不是傻等 25 秒。
+    const timeout = Symbol('timeout');
+    const withDeadline = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(timeout), 5_000))]);
+    const gotA = await withDeadline(hangA);
+    const gotB = await withDeadline(hangB);
+    assert.notEqual(gotA, timeout, '先挂起的 /next 在 5s 内没领到请求：waiter 是单槽，被后到的覆盖了');
+    assert.notEqual(gotB, timeout, '第二条挂起的 /next 在 5s 内没领到请求');
+    assert.ok(gotA, '第一条 /next 返回了 204（没有活）');
+    assert.ok(gotB, '第二条 /next 返回了 204（没有活）');
+    assert.notEqual(gotA.id, gotB.id);
+
+    for (const got of [gotA, gotB]) {
+      await extensionResult(got.id, true, { ok: true });
+    }
+    for (const c of calls) assert.equal((await c).status, 200);
+  });
+
   console.log(`\n✓ bridge：${passed} 项全部通过`);
 } finally {
   bridge.child.kill('SIGTERM');

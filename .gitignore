@@ -61,3 +61,6 @@ promo-v2/
 
 # 内部任务/计划文件（含目标声明与验收标准），属于本地状态
 .pi/
+
+# 构建时由 wxt.config.ts 从 tools/ 自动复制，不要提交副本
+public/tools

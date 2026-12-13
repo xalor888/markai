@@ -264,6 +264,29 @@ async function moveInto(bookmarkId: string, folder: BNode): Promise<string> {
 }
 
 /**
+ * 需要跨根时，先把书签搬进目标根（`bookmarks-bar` 模式下的「书签栏」）。
+ *
+ * 为什么不能"直接移动到最终分类"就完事：`moveInto` 只接受一个文件夹，
+ * 而分类可能在另一个根下——跨根移动在 Chrome 里是允许的，但撤销记录只记"从哪到哪"，
+ * 分两步（先到目标根、再进分类）会让撤销点里出现两条 move，
+ * 回退时按逆序执行刚好还原成原位，用户看到的是"一次撤销就回来了"。
+ *
+ * 返回 true 表示发生了迁移；false 表示本来就在目标根下。
+ */
+async function ensureInTargetRoot(
+  bookmarkId: string,
+  node: BNode,
+  targetRootId: string,
+  ownRootId: string,
+): Promise<boolean> {
+  if (ownRootId === targetRootId) return false;
+  // 已经直接在目标根下（例如自身就是根的子项）就没什么可搬的
+  if (node.parentId === targetRootId) return false;
+  await jMove(bookmarkId, { parentId: targetRootId });
+  return true;
+}
+
+/**
  * 主入口：整理一个新建书签。
  * 返回结构化结果而不是抛错——后台监听器必须能把「没整理成」如实告诉用户。
  */
@@ -309,19 +332,53 @@ export async function autoOrganizeBookmark(
     };
   }
 
+  /*
+   * 目标范围（`organizeTargetScope`，见 types.ts）：
+   *
+   * - `same-root`（默认）：沿用历史行为，只在该书签所属根目录下找分类。
+   * - `bookmarks-bar`：一律归到「书签栏」下。
+   *
+   * 为什么需要后者：Chrome 会把新收藏丢进「其他书签」「移动设备书签」，
+   * 而这两个根下通常没有分类文件夹 —— 于是 same-root 下这些书签永远匹配不到，
+   * 只能"留在原地"。用户看到的现象就是"明明开了自动整理，还是待在原文件夹"。
+   *
+   * 迁移只在**确实需要跨根**时发生，并且同样记进撤销事务（随本轮的撤销点一起回退）。
+   */
+  const preferBar = config.organizeTargetScope === 'bookmarks-bar';
+  const BAR_ROOT_ID = '1'; // Chrome 固定根 id：1 书签栏 / 2 其他书签 / 3 移动设备
+
   let rootId: string;
   let folders: FolderOption[];
+  let rootNode: BNode | undefined;
   if (opts.context) {
-    // 批量场景：根目录与候选文件夹都由调用方按批准备好，这里不再碰全树
+    // 批量场景：根目录与候选文件夹都由调用方按批准备好，这里不再碰全树。
+    // 注意：批量上下文里已经锁定了 rootId，不再按 scope 二次改写——
+    // 一批评到一半换根会让上下文缓存（folders）与真实树脱节。
     rootId = opts.context.rootId;
     folders = opts.context.folders;
   } else {
     const rootInfo = await findRootOf(id).catch(() => null);
     if (!rootInfo) return { ok: false, action: 'skipped', detail: '无法定位所属根目录' };
     rootId = rootInfo.rootId;
+    rootNode = rootInfo.root;
     folders = collectFolderOptions(rootInfo.root);
-  }
 
+    /*
+     * 需要跨根：只在「书签栏」本身就是候选根时重算候选清单。
+     * 用 `getTree()` 取整个书签栏节点，而不是 `get(BAR_ROOT_ID)` ——
+     * 后者返回的节点在某些 Chrome 版本下不带 children。
+     */
+    if (preferBar && rootId !== BAR_ROOT_ID) {
+      const tree = await chrome.bookmarks.getTree().catch(() => [] as BNode[]);
+      const barRoot = (tree[0]?.children ?? []).find((r) => r.id === BAR_ROOT_ID);
+      if (barRoot) {
+        rootId = BAR_ROOT_ID;
+        rootNode = barRoot;
+        folders = collectFolderOptions(barRoot);
+      }
+      // 拿不到书签栏节点就维持原根：宁可"没跨成"，也不要把书签搬进一个猜出来的地方。
+    }
+  }
   // 父级必须**直接读真实节点**，不能从 collectFolderOptions 的快照里反查：
   // 那份快照按 maxDepth 截断（默认 4 层），更深层的父级根本不在里面，
   // 查不到就会被当成「根目录书签」——于是用户手搭的 5 层分类里的书签被搬去「自动整理」。
@@ -333,8 +390,21 @@ export async function autoOrganizeBookmark(
   if (parentNode && (parentNode.title || '').toLowerCase() === domain.toLowerCase()) {
     return { ok: true, action: 'skipped', detail: `已在「${domain}」文件夹中` };
   }
-  // 尊重用户既有分类：只有放在根目录、或放在「自动整理」容器里的才继续自动归类
-  const parentIsRoot = !parentNode || parentNode.id === rootId;
+  /*
+   * 判断"是否位于可整理的层级"要用**书签真实所属的根**，不是 scope 改写后的目标根。
+   *
+   * 否则 `bookmarks-bar` 模式下，一个放在「其他书签」根下的书签会被
+   * `parentNode.id === rootId`（rootId 已经变成 '1'）判成"不在根目录"，
+   * 于是直接走"已在分类文件夹中，保持不动"——正是用户抱怨的那个现象。
+   */
+  /*
+   * 书签**真实所属**的根 id：只有它才能判断"是不是在根目录层级"。
+   * scope 改写后的 rootId 是"要整理到哪个根"，两者在 bookmarks-bar 模式下可能不同。
+   */
+  const ownRoot = await findRootOf(id).catch(() => null);
+  const trueRootId = ownRoot?.rootId ?? rootId;
+  // 尊重用户既有分类：只有放在（自己的）根目录、或放在「自动整理」容器里的才继续自动归类
+  const parentIsRoot = !parentNode || parentNode.id === trueRootId;
   const isAtRootOrContainer = parentIsRoot || parentNode?.title === AUTO_CONTAINER;
 
   // T10：这个判断必须**在 AI 分类之前**。
@@ -348,6 +418,19 @@ export async function autoOrganizeBookmark(
   const owner = isRecording() ? null : `auto-organize:${id}`;
   if (owner) await beginUndoTransaction(owner);
   try {
+    /*
+     * 跨根整理（`bookmarks-bar` 模式）：先把书签搬到书签栏根下，再做分类。
+     *
+     * 只在**确实要整理**（已通过上面的 isAtRootOrContainer 判断）时才搬——
+     * 否则"用户手放在其他根的分类里"的书签会被顺手拉到书签栏，那是破坏。
+     */
+    const crossedRoot = await ensureInTargetRoot(id, node, rootId, trueRootId);
+    if (crossedRoot) {
+      // 节点位置变了：后续幂等检查（同域名文件夹）要基于新父级重新取。
+      const fresh = (await chrome.bookmarks.get(id).catch(() => [] as BNode[]))[0];
+      if (fresh) node.parentId = fresh.parentId;
+    }
+
     // AI 未配置完整（缺 Key / 模型）时不发注定失败的请求，直接走本地规则 + 域名兜底。
     // 用户也可以在设置里关掉「允许 AI 参与自动分类」：本地规则已经能覆盖常见站点，
     // 关掉后收藏动作不会把网址发给服务商，也不会产生 token 成本。

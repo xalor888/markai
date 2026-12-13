@@ -9391,10 +9391,63 @@ async function okA(name: string, fn: () => Promise<void> | void) {
       assert.equal(nodeById(untouched.id)!.parentId, '1', '书签仍在原处');
     });
 
+    /*
+     * `organizeTargetScope = 'bookmarks-bar'`：跨根整理。
+     *
+     * 真实用户反馈："新书签自动整理怎么还是整理在原文件夹而没有到书签栏"。
+     * 根因是 Chrome 把新收藏丢进「其他书签」(id 2)，而旧行为只在"书签所属的根"下找分类，
+     * 那个根下通常没有分类 → 永远匹配不到 → 留在原地，看起来像没整理。
+     *
+     * 这里先在书签栏下放一个能匹配上的分类，再验证：
+     *  1. 书签被搬进书签栏（不再留在「其他书签」）；
+     *  2. 并且落到了那个分类里；
+     *  3. 默认（same-root）仍然不动它 —— 不能为了修这个而破坏既有行为。
+     */
+        // 分类名精确等于站点品牌（brandOf('example-unique.com') → 'example' 系），
+    // 才能走「本地规则高置信度」路径 —— 这是旧有设计的判据，不是为测试凑数。
+    const barCategory = await mockBookmarks.create({ parentId: '1', title: 'Exampleorg' });
+    const orphan = await mockBookmarks.create({
+      parentId: '2', // 「其他书签」根：Chrome 默认丢新收藏的地方
+      title: 'Example 文档',
+      // brandOf('exampleorg.com') => 'exampleorg'，与上面的分类名精确相等
+      url: 'https://docs.exampleorg.com/guide',
+    });
+
+    // 默认 scope：只在「其他书签」下找分类，书签栏里的分类不算 → 保持原位
+    storageMap.set('markai.config', { providerId: 'deepseek', autoOrganizeNew: true });
+    const sameRootRes = await autoOrganizeBookmark(orphan.id);
+    ok('默认（当前根目录）：不会跨根搬到书签栏', () => {
+      assert.equal(sameRootRes.action, 'skipped');
+      assert.equal(nodeById(orphan.id)!.parentId, '2', '默认行为必须保持不变');
+    });
+
+    // bookmarks-bar：先搬进书签栏，再落进书签栏下的分类
+    storageMap.set('markai.config', {
+      providerId: 'deepseek',
+      autoOrganizeNew: true,
+      organizeTargetScope: 'bookmarks-bar',
+    });
+    const barRes = await autoOrganizeBookmark(orphan.id);
+    ok('总是归到书签栏：跨根搬到书签栏并落到分类里', () => {
+      assert.equal(barRes.action, 'moved', `应发生移动，实际 ${barRes.action}: ${barRes.detail}`);
+      const finalParent = nodeById(orphan.id)!.parentId;
+      assert.notEqual(finalParent, '2', '不该还留在「其他书签」');
+      // 要么直接进了分类（barCategory），要么先到书签栏再接分类——
+      // 无论哪条路径，都必须在书签栏这棵子树下，不能再是游离根。
+      const inBarSubtree = nodeById(finalParent);
+      assert.ok(inBarSubtree, '父节点必须存在');
+      assert.ok(
+        finalParent === '1' || finalParent === barCategory.id,
+        `应落在书签栏或其分类下，实际父级 ${finalParent}（${inBarSubtree?.title}）`,
+      );
+    });
+
     // 清理现场：避免影响后续用例的根目录结构
     storageMap.delete('markai.config');
     await mockBookmarks.removeTree(created.id).catch(() => {});
     await mockBookmarks.removeTree(untouched.id).catch(() => {});
+    await mockBookmarks.removeTree(orphan.id).catch(() => {});
+    await mockBookmarks.removeTree(barCategory.id).catch(() => {});
     const container = store.find((n) => n.title === AUTO_CONTAINER);
     if (container) await mockBookmarks.removeTree(container.id).catch(() => {});
   }

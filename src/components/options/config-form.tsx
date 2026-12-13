@@ -1268,18 +1268,44 @@ export function ConfigForm() {
 
           {/* 二级开关：只在上面的总开关打开时出现，避免调一个不生效的选项 */}
           {(config.autoOrganizeNew ?? true) && (
-            <ToggleRow
-              nested
-              label="允许 AI 参与自动整理"
+            <>
+              <SettingRow
+                label="自动整理到哪个根目录"
+                htmlFor="organize-target-scope"
+                keywords="整理范围 根目录 书签栏 其他书签 target scope"
+                hint={
+                  (config.organizeTargetScope ?? 'same-root') === 'bookmarks-bar'
+                    ? '一律整理到「书签栏」下。原本在「其他书签」「移动设备书签」的书签会先搬进书签栏再分类。'
+                    : '只在该书签所属的根目录下找分类。放在「其他书签」的书签不会跨到「书签栏」。'
+                }
+              >
+                <Select
+                  id="organize-target-scope"
+                  value={config.organizeTargetScope ?? 'same-root'}
+                  onChange={(e) =>
+                    void update({
+                      organizeTargetScope: e.target.value as 'same-root' | 'bookmarks-bar',
+                    })
+                  }
+                >
+                  <option value="same-root">当前根目录（默认）</option>
+                  <option value="bookmarks-bar">总是归到书签栏</option>
+                </Select>
+              </SettingRow>
+
+              <ToggleRow
+                nested
+                label="允许 AI 参与自动整理"
               keywords="AI 整理 自动 请求 隐私"
-              checked={config.autoOrganizeAi ?? true}
-              onCheckedChange={(v) => void update({ autoOrganizeAi: v })}
-              hint={
-                config.autoOrganizeAi ?? true
-                  ? '认不出归属时问一次模型，每次收藏最多一次请求；关闭后只用本地规则，不发送网址。'
-                  : '关闭：只用本地规则和域名判断，不向服务商发送网址。'
-              }
-            />
+                checked={config.autoOrganizeAi ?? true}
+                onCheckedChange={(v) => void update({ autoOrganizeAi: v })}
+                hint={
+                  config.autoOrganizeAi ?? true
+                    ? '认不出归属时问一次模型，每次收藏最多一次请求；关闭后只用本地规则，不发送网址。'
+                    : '关闭：只用本地规则和域名判断，不向服务商发送网址。'
+                }
+              />
+            </>
           )}
         </SettingsSection>
       </ErrorBoundary>

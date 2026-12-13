@@ -14,6 +14,13 @@ import type { ChatImage } from './image-input';
  */
 export type VisionSupport = 'auto' | 'supported' | 'unsupported';
 
+/**
+ * 自动整理的目标范围。
+ * - `same-root`：只在该书签所属根目录下找分类（历史行为）
+ * - `bookmarks-bar`：一律归到「书签栏」下，跨根时先把书签移进书签栏
+ */
+export type OrganizeTargetScope = 'same-root' | 'bookmarks-bar';
+
 export const VISION_SUPPORT_VALUES: readonly VisionSupport[] = ['auto', 'supported', 'unsupported'];
 
 /** 把任意存下来的值收窄成合法三态；非法值回落 auto */
@@ -173,6 +180,17 @@ export interface AIConfig {
    * 面向两类用户：在意 token 成本的，以及不想让收藏动作把网址发给服务商的。
    */
   autoOrganizeAi?: boolean;
+  /**
+   * 自动整理的目标范围。
+   *
+   * `same-root`（默认，历史行为）：只在该书签所属的根目录下找分类。
+   * Chrome 常把新收藏丢进「其他书签」「移动设备书签」，而这些根下通常没有分类，
+   * 于是书签会永远留在那个游离根里，看起来像"根本没整理"。
+   *
+   * `bookmarks-bar`：先在「书签栏」下找分类；书签原本在别的根时，先把它移进书签栏。
+   * 这样"新收藏一律归到书签栏"这件事才真正成立。
+   */
+  organizeTargetScope?: OrganizeTargetScope;
   /**
    * 整理先落暂存区（默认开启，见 `lib/ai/organize-staging.ts`）。
    *

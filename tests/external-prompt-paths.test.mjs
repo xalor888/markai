@@ -8,17 +8,16 @@
  *  2. Release 只上传 `.output/*.zip`，不含 `tools/*.mjs`，
  *     用户手里的扩展**没有任何可运行的桥脚本**。
  *
- * 用真读文件的方式验证：构建产物的 JS 里不得出现构建机的绝对路径；
- * 产物中所有 markai-bridge 引用都必须是相对路径。
+ * 只读源码与配置，不依赖 `.output` —— CI 的 `npm test` 跑在 build 之前，
+ * 依赖构建产物的测试会在这个阶段毫无意义地失败。
  */
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
-const OUTPUT = join(ROOT, '.output', 'chrome-mv3');
 
 let passed = 0;
 function ok(name, fn) {
@@ -34,63 +33,43 @@ function ok(name, fn) {
 
 console.log('external prompt path guards');
 
-const buildExists = existsSync(OUTPUT);
-if (!buildExists) {
-  console.error(`没有构建产物：${OUTPUT}（先跑 npm run build）`);
-  process.exit(1);
-}
-
-// 1. 产物里不得出现构建机的绝对路径（CI runner / 开发者 home）
-ok('bundle has no build-machine absolute path', () => {
-  const chunksDir = join(OUTPUT, 'chunks');
-  const jsFiles = readdirSync(chunksDir).filter((f) => f.endsWith('.js'));
-  const forbidden = [
-    '/home/runner',
-    '/Users/xalor',
-    '/private/tmp',
-    join(ROOT, 'tools'), // 开发者本机的仓库路径
-  ];
-  for (const file of jsFiles) {
-    const text = readFileSync(join(chunksDir, file), 'utf8');
-    for (const needle of forbidden) {
-      assert.ok(
-        !text.includes(needle),
-        `${file} 里出现了构建机绝对路径 "${needle}"：发布出去的提示词会用这个路径启动桥`,
-      );
-    }
-  }
-});
-
-// 2. 产物里引用的桥脚本必须是相对路径
-ok('bridge reference is repository-relative', () => {
-  const chunksDir = join(OUTPUT, 'chunks');
-  const jsFiles = readdirSync(chunksDir).filter((f) => f.endsWith('.js'));
-  let found = false;
-  for (const file of jsFiles) {
-    const text = readFileSync(join(chunksDir, file), 'utf8');
-    for (const match of text.matchAll(/(\S{0,80}markai-bridge\.mjs)/g)) {
-      found = true;
-      const ref = match[1];
-      assert.ok(
-        !ref.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(ref),
-        `${file} 里的桥路径是绝对路径：${ref}`,
-      );
-    }
-  }
-  assert.ok(found, '构建产物里没找到任何 markai-bridge.mjs 引用（提示词功能可能已失效）');
-});
-
-// 3. 桥脚本必须随扩展一起打包，否则用户拿到 zip 也无法启动
-ok('tools are packaged inside the extension', () => {
-  for (const name of ['markai-bridge.mjs', 'markai.mjs']) {
+// 1. wxt.config.ts 不得把构建机的绝对路径注入产物
+ok('wxt config injects repository-relative paths only', () => {
+  const config = readFileSync(join(ROOT, 'wxt.config.ts'), 'utf8');
+  // 只看 __MARKAI_*_PATH__ 的实际赋值语句：注释里提到 process.cwd() 是在解释为什么不能用它。
+  const assignments = config
+    .split('\n')
+    .filter((line) => /__MARKAI_(BRIDGE|CLI)_PATH__\s*:/.test(line) && !line.trim().startsWith('//'));
+  assert.ok(assignments.length === 2, `找到了 ${assignments.length} 条 __MARKAI_*_PATH__ 赋值，应为 2 条`);
+  for (const line of assignments) {
     assert.ok(
-      existsSync(join(OUTPUT, 'tools', name)),
-      `扩展产物缺少 tools/${name}：用户下载 zip 后没有可运行的桥脚本`,
+      !/process\.cwd\(\)/.test(line),
+      `构建常量用了 process.cwd()：CI 会把 runner 绝对路径烙进发布包 —— ${line.trim()}`,
     );
   }
+  assert.ok(
+    config.includes("JSON.stringify('tools/markai-bridge.mjs')"),
+    'wxt.config.ts 没有注入相对的桥路径',
+  );
+  assert.ok(
+    config.includes("JSON.stringify('tools/markai.mjs')"),
+    'wxt.config.ts 没有注入相对的 CLI 路径',
+  );
 });
 
-// 4. Release 必须把 tools 作为附件发布
+// 2. 构建时必须把 tools/ 同步进 public/tools/（否则扩展包里没有桥脚本）
+ok('build syncs tools into the extension bundle', () => {
+  const config = readFileSync(join(ROOT, 'wxt.config.ts'), 'utf8');
+  assert.ok(
+    /build:before/.test(config) && /syncBridgeScripts/.test(config),
+    'wxt.config.ts 缺少 build:before 钩子：扩展包里不会有 tools/',
+  );
+  for (const name of ['markai-bridge.mjs', 'markai.mjs']) {
+    assert.ok(config.includes(name), `build 钩子没有同步 ${name}`);
+  }
+});
+
+// 3. Release 必须把 tools 作为附件发布
 ok('release workflow publishes the bridge scripts', () => {
   const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
   for (const name of ['tools/markai-bridge.mjs', 'tools/markai.mjs']) {
@@ -99,6 +78,19 @@ ok('release workflow publishes the bridge scripts', () => {
       `release.yml 没有发布 ${name}：Release 里只有 zip，提示词第一步会 ENOENT`,
     );
   }
+});
+
+// 4. 提示词在相对路径时必须给出定位说明
+ok('prompt explains where a relative bridge path lives', () => {
+  const prompt = readFileSync(join(ROOT, 'src/lib/external/prompt.ts'), 'utf8');
+  assert.ok(
+    /bridgeIsAbsolute/.test(prompt),
+    'prompt.ts 没有区分绝对/相对路径',
+  );
+  assert.ok(
+    /MarkAI repo root/.test(prompt) && /仓库根/.test(prompt),
+    'prompt.ts 没有给相对路径补充定位说明（中英双语各一处）',
+  );
 });
 
 console.log(`\n${passed} passed`);

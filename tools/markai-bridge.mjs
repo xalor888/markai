@@ -194,13 +194,22 @@ const TOOLS = [
 const pending = new Map();
 /** 已领取但还没回结果的队列（长轮询的"下一个"） */
 const inbox = [];
-let waiter = null;
+/**
+ * 挂起中的 /next 长轮询。
+ *
+ * 必须是一个**队列**，不能是单个槽位：扩展可能同时开两条循环
+ * （例如 options 页与 Service Worker 各自 startExternalRuntime，
+ * 或 Chrome 重启后旧连接尚未断开），此时后到的会把先挂起的覆盖掉——
+ * 被覆盖的那条永远等不到 finish，请求就卡在 inbox 里推不出去
+ * （表现为 /health 的 pending/queued 一直涨、调用超时）。
+ */
+const waiters = [];
 
 function enqueue(req) {
   inbox.push(req);
-  if (waiter) {
-    const w = waiter;
-    waiter = null;
+  // 只唤醒一个等待者：一个请求只该交给一条长轮询
+  const w = waiters.shift();
+  if (w) {
     w();
   }
 }
@@ -300,6 +309,8 @@ const server = createServer(async (req, res) => {
     const finish = () => {
       if (done) return;
       done = true;
+      const at = waiters.indexOf(finish);
+      if (at >= 0) waiters.splice(at, 1);
       const item = takeNext();
       if (item) json(res, 200, item, runtimePathHeaders());
       else {
@@ -307,11 +318,12 @@ const server = createServer(async (req, res) => {
         res.end();
       }
     };
-    waiter = finish;
+    waiters.push(finish);
     const hold = setTimeout(finish, HOLD_MS);
     req.on('close', () => {
       clearTimeout(hold);
-      if (waiter === finish) waiter = null;
+      const at = waiters.indexOf(finish);
+      if (at >= 0) waiters.splice(at, 1);
     });
     return;
   }

@@ -7,6 +7,7 @@
  */
 import { UNDO_BUDGET_BYTES, describeUndoTrim, summarizeOps, trimPointsToBudget } from './journal';
 import type { UndoNoticeKind, UndoOp, UndoPoint } from './types';
+import { markRunIdsUnreversible } from '@/lib/ai/organize-log';
 
 export const UNDO_STORAGE_KEY = 'markai.undo';
 /**
@@ -374,6 +375,23 @@ export async function endUndoTransaction(
    * 不该每做一步就弹一条红色通知（用户会以为哪里坏了）。
    */
   const kind: UndoNoticeKind = trim.droppedTooLarge.length > 0 ? 'warn' : 'info';
+
+  /*
+   * 滚出保留窗口的撤销点要同步告知整理记录。
+   *
+   * 整理记录保留 200 条，撤销点只留 10 步：超过 10 次自动整理后，
+   * 更早的记录就失去了「撤销」能力。健康检查把「记录有 runId、撤销点已不在」
+   * 判成待修问题，于是用户每次打开设置页都会看到同一个提示、点同一颗修复按钮——
+   * 它每次都能"修好"，但下一批整理之后又会冒出来，看起来像永远治不好的病。
+   *
+   * 在滚出的这一刻就把这些 runId 标成不可撤销，问题从源头成为**已如实记录的事实**，
+   * 而不是反复被当成待办。写失败不阻断主流程：撤销点本身已经按策略滚出了。
+   */
+  const droppedPoints = [...all.slice(MAX_UNDO_POINTS), ...trim.droppedNoRoom, ...trim.droppedTooLarge];
+  const droppedRunIds = droppedPoints.map((p) => p.runId).filter(Boolean);
+  if (droppedRunIds.length > 0) {
+    void markRunIdsUnreversible(droppedRunIds).catch(() => {});
+  }
   /*
    * 旧提示只在"仍然描述现状"时保留。
    *

@@ -34,6 +34,7 @@ import {
   type OrganizeLogEntry,
   isRetryableFailure,
   makeOrganizeLogEntry,
+  markExistingOrphanLogsUnreversible,
   pickRetryableEntries,
   readOrganizeLog,
   summarizeOrganizeLog,
@@ -73,6 +74,18 @@ export default defineBackground(() => {
   // 不需要额外"存活心跳标记"的原因。恢复出来的操作会变成一个正常的撤销点，
   // 并带一条"上一轮被中断"的提示。
   void recoverInterruptedTransaction();
+
+  /*
+   * ── 0.2 收尾历史遗留的「孤立整理记录」 ──
+   *
+   * 撤销点只保留 10 步、整理记录保留 200 条，所以早就有「记录还在、撤销点没了」的条目。
+   * 健康检查把它们判成待修问题，用户每次更新后打开设置页都要再点一次修复——
+   * 点完是好的，下一批整理之后又冒出来，看起来像永远治不好。
+   *
+   * 现在由写路径（`markRunIdsUnreversible`）在滚出时就地标记；这里补跑一次，
+   * 把本次升级**之前**已经积累的存量也标掉。幂等，重复运行无副作用。
+   */
+  void markExistingOrphanLogsUnreversible();
 
   // ── 0.5 预热模型目录 ──
   // 与上面的恢复并行：这个结果决定上下文预算用哪个窗口（本地表已过期，目录才是真的）。

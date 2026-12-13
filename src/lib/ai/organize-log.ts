@@ -49,6 +49,17 @@ export interface OrganizeLogEntry {
   runId?: string;
   /** 已撤销的时间（存在即表示这条已经撤回过，按钮要变灰） */
   undoneAt?: number;
+  /**
+   * 已经无法撤销的时间。
+   *
+   * 撤销点只保留最近 10 步（`MAX_UNDO_POINTS`），而整理记录保留 200 条。
+   * 第 11 步之后更早的撤销点会被正常滚出，对应记录就失去了「撤销」能力。
+   * 这不是故障，是保留策略的结果——但它必须被**如实记录**：
+   * 否则健康检查会把它当成待修问题反复报，用户每次打开设置页都要再点一次修复。
+   *
+   * 由 `markRunIdsUnreversible` 在撤销点被滚出的那一刻写入。
+   */
+  unreversibleAt?: number;
 }
 
 const clip = (s: string, max: number): string => {
@@ -119,6 +130,89 @@ export function appendOrganizeLog(entry: OrganizeLogEntry): Promise<void> {
   // 链上任何一环失败都不能毒化后续写入
   writeChain = next.catch(() => {});
   return next;
+}
+
+/**
+ * 把这些 runId 对应的整理记录标成「不可撤销」。
+ *
+ * 调用时机：撤销点因为保留窗口（10 步）或字节预算被滚出的那一刻。
+ * 让「记录还在、撤销点没了」这件事在同一笔写入里完成闭环，健康检查就不会再把它
+ * 当成需要用户手动修复的问题——它本来就只是保留策略的正常结果。
+ *
+ * 幂等：已经带 `undoneAt`（用户真的撤销过）或已带 `unreversibleAt` 的记录原样不动，
+ * 所以重复调用不会改写历史语义。
+ *
+ * 走 `writeChain` 串行化：与 `appendOrganizeLog` 共用同一条链，
+ * 避免「读-改-写」交错把刚追加的记录覆盖掉。
+ */
+export function markRunIdsUnreversible(runIds: readonly string[]): Promise<void> {
+  const wanted = new Set(runIds.filter((id) => typeof id === 'string' && id.length > 0));
+  if (wanted.size === 0) return Promise.resolve();
+
+  const next = writeChain.then(async () => {
+    try {
+      const data = await chrome.storage.local.get(ORGANIZE_LOG_KEY);
+      const prev = Array.isArray(data[ORGANIZE_LOG_KEY])
+        ? (data[ORGANIZE_LOG_KEY] as OrganizeLogEntry[])
+        : [];
+      const at = Date.now();
+      let marked = 0;
+      const merged = prev.map((e) => {
+        if (!e || typeof e !== 'object') return e;
+        if (!e.runId || !wanted.has(e.runId)) return e;
+        if (e.undoneAt || e.unreversibleAt) return e;
+        marked += 1;
+        return { ...e, unreversibleAt: at };
+      });
+      if (marked > 0) await chrome.storage.local.set({ [ORGANIZE_LOG_KEY]: merged });
+    } catch {
+      /* 标记失败不影响撤销点本身已被滚出的事实；下次写盘会重算，不会重复报错 */
+    }
+  });
+  writeChain = next.catch(() => {});
+  return next;
+}
+
+/**
+ * 一次性收尾：把「整理记录还在、撤销点早就不在」的历史遗留标成不可撤销。
+ *
+ * 为什么需要单独跑一遍：`markRunIdsUnreversible` 只在撤销点**被滚出的那一刻**触发；
+ * 而这个问题在本次修复之前就已经在用户库里积累了一批（每次更新被健康检查报出来一次）。
+ * 升级后的第一次启动必须把存量清掉，否则用户还要再手动点一次修复，
+ * 那就等于"修了但没修干净"。
+ *
+ * 幂等：已带 undoneAt / unreversibleAt 的记录不动；返回实际标记的条数。
+ */
+export async function markExistingOrphanLogsUnreversible(): Promise<number> {
+  try {
+    const [logData, undoData] = await Promise.all([
+      chrome.storage.local.get(ORGANIZE_LOG_KEY),
+      chrome.storage.local.get('markai.undo'),
+    ]);
+    const prev = Array.isArray(logData[ORGANIZE_LOG_KEY])
+      ? (logData[ORGANIZE_LOG_KEY] as OrganizeLogEntry[])
+      : [];
+    const undoStore = undoData['markai.undo'] as { points?: { runId?: string }[] } | undefined;
+    const points = Array.isArray(undoStore?.points) ? undoStore.points : [];
+    const liveRunIds = new Set(
+      points.map((p) => p?.runId).filter((id): id is string => typeof id === 'string'),
+    );
+
+    const at = Date.now();
+    let marked = 0;
+    const merged = prev.map((e) => {
+      if (!e || typeof e !== 'object') return e;
+      if (!e.runId || e.undoneAt || e.unreversibleAt) return e;
+      if (liveRunIds.has(e.runId)) return e;
+      marked += 1;
+      return { ...e, unreversibleAt: at };
+    });
+    if (marked > 0) await chrome.storage.local.set({ [ORGANIZE_LOG_KEY]: merged });
+    return marked;
+  } catch {
+    // 读/写失败就当没跑：下次启动会再试，不把清理故障变成用户可见错误
+    return 0;
+  }
 }
 
 /** 读取日志（按时间倒序，容忍脏数据） */

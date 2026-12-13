@@ -12,6 +12,46 @@
 import { EXTERNAL_STORAGE_KEY, type ExternalApiConfig } from '@/lib/features/external';
 import { readExternalConfig, startExternalRuntime, stopExternalRuntime } from './runtime';
 
+/**
+ * ── 为什么需要这个闹钟 ──
+ *
+ * MV3 的 Service Worker 有**硬性寿命**：空闲约 30 秒就会被回收，长轮询
+ * 只能把在途的那一次请求延到结束，并不等于保活（Chrome 仍会在请求间隙回收）。
+ * 一旦 SW 被回收，它内存里的轮询循环就没了，而**没有任何事件能把它叫回来**：
+ * 桥上的 /v1/call 会一直排到 150 秒超时，用户看到的就是「桥活着、扩展也启用着，
+ * 但每条命令都超时」。
+ *
+ * 唯一可靠的唤醒通道是 `chrome.alarms`：它由浏览器自己调度，到点会真的启动 SW
+ * 并派发 onAlarm。周期用 Chrome 允许的最小值 0.5 分钟（Chrome 120+ 支持；
+ * 更早的版本会被自动抬到 1 分钟，不会出错）。
+ *
+ * 代价是「桥上有活 → 扩展来领」的额外延迟最坏约 30 秒；对 CLI/MCP 这种
+ * 一次一条的用法可以接受，而 150 秒超时被彻底消除。
+ */
+export const EXTERNAL_WAKE_ALARM = 'markai-external-wake';
+/** Chrome 允许的最小闹钟周期（分钟） */
+const WAKE_PERIOD_MINUTES = 0.5;
+
+/**
+ * 让闹钟的存在与「对外接口是否启用」保持一致。
+ *
+ * 只在必要时创建：已存在且周期正确就复用。反复 create 会把下一次触发时间
+ * 一直往后推，闹钟等于永远不响（真实的坑）。
+ */
+export async function syncWakeAlarm(config: ExternalApiConfig | null): Promise<void> {
+  try {
+    if (!config?.enabled || !config.token) {
+      await chrome.alarms.clear(EXTERNAL_WAKE_ALARM);
+      return;
+    }
+    const existing = await chrome.alarms.get(EXTERNAL_WAKE_ALARM);
+    if (existing && existing.periodInMinutes === WAKE_PERIOD_MINUTES) return;
+    await chrome.alarms.create(EXTERNAL_WAKE_ALARM, { periodInMinutes: WAKE_PERIOD_MINUTES });
+  } catch {
+    // 没有 alarms 权限或测试环境：退化成「只在 SW 活着时轮询」，不影响其它功能
+  }
+}
+
 /** 当前是否在 MV3 的 Service Worker 里（只有它该跑轮询） */
 export function isServiceWorkerContext(): boolean {
   const g = globalThis as {
@@ -49,7 +89,29 @@ export function installExternalApi(): void {
    */
   void readExternalConfig().then((config) => {
     if (config?.enabled && config.token) startExternalRuntime(config);
+    void syncWakeAlarm(config ?? null);
   });
+
+  /*
+   * 闹钟监听必须**同步注册在 SW 顶层**：Chrome 在 SW 启动后立即派发 onAlarm，
+   * 若注册发生在某个 await 之后，事件可能早于监听器注册就被丢掉（那就等于没醒）。
+   */
+  try {
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name !== EXTERNAL_WAKE_ALARM) return;
+      void readExternalConfig().then((config) => {
+        if (!config?.enabled || !config.token) {
+          void syncWakeAlarm(null);
+          return;
+        }
+        // 闹钟只负责把 SW 叫醒；轮询循环自身幂等，重复启动只会换掉旧的。
+        startExternalRuntime(config);
+        void syncWakeAlarm(config);
+      });
+    });
+  } catch {
+    // 没有 alarms 权限（或测试环境）就退化成「只在 SW 活着时轮询」，其它功能照常
+  }
 
   /*
    * storage 监听只需要注册一次：addListener 是持久化的，
@@ -67,6 +129,7 @@ export function installExternalApi(): void {
       const next = changes[EXTERNAL_STORAGE_KEY].newValue as Partial<ExternalApiConfig> | undefined;
       if (!next?.enabled || !next.token) {
         stopExternalRuntime();
+        void syncWakeAlarm(null);
         return;
       }
       // 仅 bridgePath 元数据更新时不必重启轮询循环
@@ -81,6 +144,7 @@ export function installExternalApi(): void {
       }
       void readExternalConfig().then((config) => {
         if (config) startExternalRuntime(config);
+        void syncWakeAlarm(config ?? null);
       });
     });
   } catch {

@@ -42,7 +42,9 @@ export default defineConfig({
     // 公钥可以公开（它就是放进 zip 的东西），**私钥 .keys/markai.pem 已被 .gitignore
     // 排除、绝不提交**；将来若上 Chrome Web Store，商店会分配自己的 ID，届时删掉此字段。
     key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3TNHgP/OL3lqvdwJtL3B0lTr5/8nXIa40wuUhuTAHCWAXU5KiPpXL+PqpYjbRLRFt2bvuHIDj2mlI+2kdIreMlfTEpAKzOiloTJ2rFf2sap+ZQth8uASTY0eX0+Ln7+wi3NHk5wI1TaFx8gFdRiXEPqSwdtkx7sWMBgtT2sdTFjrZ/BOlBDmvt+NHW+0Hb5A4j87FfJXdIYF7L2V5MpVRy0DK/DxmS3jzwxInBqbABE19l7CeeI81VBjKR+wDFQPI/516E55SjeBxpc2Tfm2ZshdGYVtaD3ax5AXE+swC2+D7doGsO2uMZOYi2eGasK6mzVgbgQ14uEfLr8t7ndSQwIDAQAB',
-    permissions: ['bookmarks', 'storage', 'tabs', 'tabGroups', 'contextMenus', 'sidePanel'],
+    // alarms：MV3 的 Service Worker 空闲约 30 秒就被回收，长轮询无法保活。
+    // 没有它，对外接口在 SW 睡着后**没有任何唤醒路径**，桥上的调用只能干等到超时。
+    permissions: ['bookmarks', 'storage', 'tabs', 'tabGroups', 'contextMenus', 'sidePanel', 'alarms'],
     // <all_urls>：兼容任意自定义 Base URL（OpenAI / DeepSeek / Moonshot / 本地 Ollama / 代理）
     host_permissions: ['<all_urls>'],
     action: {

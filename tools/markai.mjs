@@ -17,7 +17,23 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PKG = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
+
+/**
+ * 版本号只用于横幅展示。脚本既可能在仓库里跑（`../package.json` 存在），
+ * 也可能是从 Release 单独下载到任意目录（没有 package.json）——
+ * 后者是给没有仓库的用户准备的正式用法，硬依赖会让它直接报错。
+ */
+function readPackage() {
+  for (const candidate of [join(HERE, '..', 'package.json'), join(HERE, 'package.json')]) {
+    try {
+      return JSON.parse(readFileSync(candidate, 'utf8'));
+    } catch {
+      // 继续尝试下一个
+    }
+  }
+  return { version: 'unknown' };
+}
+const PKG = readPackage();
 
 const argv = process.argv.slice(2);
 

@@ -28,7 +28,27 @@ import { createInterface } from 'node:readline';
 const SELF_PATH = fileURLToPath(import.meta.url);
 const HERE = dirname(SELF_PATH);
 const CLI_PATH = join(HERE, 'markai.mjs');
-const PKG = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
+
+/**
+ * 读版本号，但**不能硬依赖 `../package.json`**。
+ *
+ * 这个脚本有两种分发方式：
+ *  1. 在仓库里跑（`../package.json` 存在）；
+ *  2. 从 GitHub Release 单独下载 `markai-bridge.mjs` 放到任意目录（没有 package.json）。
+ * 第二种是给没有仓库的用户准备的正式用法，硬依赖会让它一启动就 ENOENT。
+ * 读不到就用 'unknown'，版本号只用于 /health 展示，不影响功能。
+ */
+function readPackage() {
+  for (const candidate of [join(HERE, '..', 'package.json'), join(HERE, 'package.json')]) {
+    try {
+      return JSON.parse(readFileSync(candidate, 'utf8'));
+    } catch {
+      // 继续尝试下一个
+    }
+  }
+  return { version: 'unknown' };
+}
+const PKG = readPackage();
 
 /** 与 src/lib/features/external.ts 保持一致的默认端口 */
 const DEFAULT_PORT = 8787;

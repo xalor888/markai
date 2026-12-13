@@ -9431,6 +9431,9 @@ async function okA(name: string, fn: () => Promise<void> | void) {
     ok('总是归到书签栏：跨根搬到书签栏并落到分类里', () => {
       assert.equal(barRes.action, 'moved', `应发生移动，实际 ${barRes.action}: ${barRes.detail}`);
       const finalParent = nodeById(orphan.id)!.parentId;
+      // parentId 在类型上是可选的（Chrome 根节点没有父级）；断言它存在，
+      // 同时也是有意义的检查：搬完之后必须挂在某个父级下。
+      assert.ok(finalParent, '书签必须挂在某个父级下');
       assert.notEqual(finalParent, '2', '不该还留在「其他书签」');
       // 要么直接进了分类（barCategory），要么先到书签栏再接分类——
       // 无论哪条路径，都必须在书签栏这棵子树下，不能再是游离根。

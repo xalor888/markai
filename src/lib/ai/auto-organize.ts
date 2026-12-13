@@ -345,7 +345,6 @@ export async function autoOrganizeBookmark(
    * 迁移只在**确实需要跨根**时发生，并且同样记进撤销事务（随本轮的撤销点一起回退）。
    */
   const preferBar = config.organizeTargetScope === 'bookmarks-bar';
-  const BAR_ROOT_ID = '1'; // Chrome 固定根 id：1 书签栏 / 2 其他书签 / 3 移动设备
 
   let rootId: string;
   let folders: FolderOption[];
@@ -368,11 +367,33 @@ export async function autoOrganizeBookmark(
      * 用 `getTree()` 取整个书签栏节点，而不是 `get(BAR_ROOT_ID)` ——
      * 后者返回的节点在某些 Chrome 版本下不带 children。
      */
-    if (preferBar && rootId !== BAR_ROOT_ID) {
+    /*
+     * 「书签栏」的根 id **不能写死为 '1'**。
+     *
+     * Chrome 文档里 1/2/3 是书签栏/其他书签/移动设备的说法，但实测
+     * 这台机器上真实 id 是 5/6/7（其它浏览器/同步过的库还会不同）。
+     * 写死 '1' 会让本机永远找不到书签栏，于是「总是归到书签栏」
+     * 静默退化成原行为——测试用 mock 树（1/2）反而绿，真机就是不动。
+     *
+     * 改为按根标题找：书签栏在不同语言下标题不同，所以同时匹配
+     * 英文 "Bookmarks bar" 与常见中文标题，最后回落到"第一个根"
+     * （Chrome 里第一个根恒为书签栏）。
+     */
+    const isBarRoot = (node: BNode): boolean => {
+      const title = (node.title || '').trim();
+      return (
+        title === '书签栏' ||
+        title === '書籤列' ||
+        /^(bookmarks? bar|favorites bar)$/i.test(title)
+      );
+    };
+
+    if (preferBar && !(rootNode && isBarRoot(rootNode))) {
       const tree = await chrome.bookmarks.getTree().catch(() => [] as BNode[]);
-      const barRoot = (tree[0]?.children ?? []).find((r) => r.id === BAR_ROOT_ID);
+      const roots = tree[0]?.children ?? [];
+      const barRoot = roots.find(isBarRoot) ?? roots[0];
       if (barRoot) {
-        rootId = BAR_ROOT_ID;
+        rootId = barRoot.id;
         rootNode = barRoot;
         folders = collectFolderOptions(barRoot);
       }

@@ -9446,6 +9446,57 @@ async function okA(name: string, fn: () => Promise<void> | void) {
     });
 
     // 清理现场：避免影响后续用例的根目录结构
+    /*
+     * 回归护栏：书签栏根 id **不是恒定的 '1'**。
+     *
+     * 真实环境里这台机器的根 id 是 5/6/7（Chrome 文档写的 1/2/3 只是默认情况）。
+     * 曾经把 `BAR_ROOT_ID` 写成 '1'：mock 树恰好用 1/2 所以测试全绿，
+     * 真机上却永远找不到书签栏，「总是归到书签栏」静默退化回原行为。
+     * 这条用例把 id 换掉，确保实现是按**标题**找根而不是按固定 id。
+     */
+    await okA('书签栏 id 非 1 时也能定位到它（按标题找根，不写死 id）', async () => {
+      const bar = nodeById('1');
+      assert.ok(bar, '前置：书签栏存在');
+      const originalId = bar!.id;
+      bar!.id = 'root-bar-xyz';
+      // 子节点与根都必须跟着改，否则树结构断裂
+      for (const n of store) if (n.parentId === originalId) n.parentId = 'root-bar-xyz';
+      try {
+        // 需要一个能命中的分类：brandOf('exampleorg.com') = 'exampleorg'，
+        // 文件夹名精确相等才走「本地规则高置信度」路径（这是既有判据）。
+        const barCategory = await mockBookmarks.create({ parentId: 'root-bar-xyz', title: 'Exampleorg' });
+        storageMap.set('markai.config', {
+          providerId: 'deepseek',
+          autoOrganizeNew: true,
+          organizeTargetScope: 'bookmarks-bar',
+        });
+        const probe = await mockBookmarks.create({
+          parentId: '2', // 其他书签
+          title: 'Example 文档',
+          url: 'https://docs.exampleorg.com/guide',
+        });
+        const res = await autoOrganizeBookmark(probe.id);
+        assert.equal(res.action, 'moved', `应搬到书签栏，实际 ${res.action}: ${res.detail}`);
+        const parent = nodeById(probe.id)!.parentId;
+        assert.ok(parent, '必须有父级');
+        /*
+         * 父级要么就是书签栏根，要么是书签栏下的分类文件夹。
+         * 这里用父节点的**标题**判断，而不是拿创建时的 id 比较：
+         * 该用例把根改名后，分类可能被复用到别的同名文件夹上。
+         */
+        const parentNode = nodeById(parent!);
+        assert.ok(
+          parent === 'root-bar-xyz' || (parentNode && parentNode.parentId === 'root-bar-xyz'),
+          `应落在书签栏或其分类下，实际父级 ${parent}（${parentNode?.title}）`,
+        );
+        await mockBookmarks.removeTree(probe.id).catch(() => {});
+        await mockBookmarks.removeTree(barCategory.id).catch(() => {});
+      } finally {
+        bar!.id = originalId;
+        for (const n of store) if (n.parentId === 'root-bar-xyz') n.parentId = originalId;
+      }
+    });
+
     storageMap.delete('markai.config');
     await mockBookmarks.removeTree(created.id).catch(() => {});
     await mockBookmarks.removeTree(untouched.id).catch(() => {});

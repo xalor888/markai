@@ -3,7 +3,7 @@
   "description": "MarkAI 浏览器书签管理扩展",
   "private": true,
   "license": "MIT",
-  "version": "0.2.192",
+  "version": "0.2.193",
   "type": "module",
   "scripts": {
     "dev": "wxt",

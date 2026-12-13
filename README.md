@@ -11,8 +11,8 @@
 ---
 
 > 想知道**怎么用**（而不是有什么功能）→ [`docs/user-guide.md`](docs/user-guide.md)
-> 想知道**这次改了什么、按什么顺序 review** → [`docs/changes-summary.md`](docs/changes-summary.md)
-> 想**照着点一遍确认都能用** → [`docs/acceptance-checklist.md`](docs/acceptance-checklist.md)
+> 想知道**每个版本改了什么** → [`docs/release-notes-0.2.187.md`](docs/release-notes-0.2.187.md)（历史版本都在 `docs/release-notes-*.md`，或看 [Releases](https://github.com/xalor888/markai/releases)）
+> 想让**外部 Agent 通过本机桥操作书签** → [`docs/external-api.md`](docs/external-api.md)
 
 ## 核心能力
 

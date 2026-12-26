@@ -33,6 +33,7 @@ import {
   Zap,
   Keyboard,
   Cat,
+  FolderInput,
 } from 'lucide-react';
 import { BrandMark } from '@/components/theme/theme-provider';
 import { useConfigStore } from '@/stores/configStore';
@@ -62,6 +63,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'search', label: '搜索', icon: Search, group: 'connection' },
   { id: 'context', label: '上下文与预算', icon: SlidersHorizontal, group: 'connection' },
   { id: 'agent', label: 'Agent 行为', icon: Zap, group: 'agent' },
+  { id: 'organize', label: '自动整理', icon: FolderInput, group: 'agent' },
   { id: 'memory', label: '长期记忆', icon: Brain, group: 'agent' },
   { id: 'personalize', label: '个性化', icon: Sparkles, group: 'agent' },
   { id: 'ideas', label: '点子', icon: Sparkles, group: 'agent' },
@@ -69,6 +71,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'appearance', label: '外观', icon: Palette, group: 'personal' },
   { id: 'pet', label: '宠物', icon: Cat, group: 'personal' },
   { id: 'data', label: '数据管理', icon: Database, group: 'personal' },
+  { id: 'security', label: '安全机制', icon: ShieldCheck, group: 'personal' },
 ];
 
 const GROUPS: Array<{ id: SettingsSectionMeta['group']; label: string }> = [
@@ -97,6 +100,8 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
   const [matchCount, setMatchCount] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  /** 窄屏的搜索框（桌面搜索框 display:none，focus 会落到不可见元素上） */
+  const mobileSearchRef = useRef<HTMLInputElement>(null);
   const pendingJump = useRef<string | null>(null);
   const saveError = useConfigStore((s) => s.saveError);
 
@@ -157,7 +162,10 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
   /* ── 搜索命中行数（未命中的行由 SettingRow 直接不渲染） ── */
   useEffect(() => {
     const t = setTimeout(() => {
-      setMatchCount(document.querySelectorAll('[data-setting-row]').length);
+      const rows = document.querySelectorAll('[data-setting-row]').length;
+      // 有的分区没有 data-setting-row（安全机制的 3 条说明）——按仍可见的分区数兜底，
+      // 否则搜到它时页眉会写「0 项匹配」而正文却有内容。
+      setMatchCount(rows || document.querySelectorAll('section[data-settings-section]:not([hidden])').length);
     }, 0);
     return () => clearTimeout(t);
   }, [deferredQuery, visibleSections]);
@@ -175,20 +183,28 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
       );
     };
     const onKey = (e: KeyboardEvent) => {
+      const visibleSearch = () =>
+        searchRef.current && searchRef.current.offsetParent !== null
+          ? searchRef.current
+          : mobileSearchRef.current ?? searchRef.current;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        const input = visibleSearch();
+        input?.focus();
+        input?.select();
         return;
       }
       if (e.key === '/' && !isEditable(e.target)) {
         e.preventDefault();
-        searchRef.current?.focus();
+        visibleSearch()?.focus();
         return;
       }
-      if (e.key === 'Escape' && document.activeElement === searchRef.current) {
+      if (
+        e.key === 'Escape' &&
+        (document.activeElement === searchRef.current || document.activeElement === mobileSearchRef.current)
+      ) {
         setQuery('');
-        searchRef.current?.blur();
+        (document.activeElement as HTMLElement | null)?.blur();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -276,7 +292,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
   }, [deferredQuery]);
 
   const reported = Object.keys(visibleSections).length;
-  const anyVisible = SETTINGS_SECTIONS.some((s) => visibleSections[s.id]);
+  const anyVisible = Object.values(visibleSections).some(Boolean);
   const noMatch = Boolean(deferredQuery) && reported > 0 && !anyVisible;
   const isDimmed = (id: string) => Boolean(deferredQuery) && visibleSections[id] === false;
 
@@ -482,6 +498,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
                 <div className="relative">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <input
+                    ref={mobileSearchRef}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="搜索设置"
@@ -505,7 +522,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
                 </nav>
               </div>
 
-              {noMatch ? (
+              {noMatch && (
                 <div className="flex flex-col items-center gap-2 rounded-lg border border-border px-6 py-14 text-center">
                   <Search className="h-5 w-5 text-muted-foreground/60" />
                   <p className="text-sm font-medium text-foreground">没有匹配「{deferredQuery}」的设置</p>
@@ -520,9 +537,10 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
                     清空搜索
                   </button>
                 </div>
-              ) : (
-                children
               )}
+              {/* 子区始终挂载：空态下卸载整个 children 会让 reportSection 收不到新查询的可见性，
+                  换一个查询词后永远停在「没有匹配」——搜索一次搜不到就再也搜不了。 */}
+              {children}
             </div>
           </div>
         </div>

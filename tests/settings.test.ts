@@ -2,7 +2,7 @@
  * ── 设置页重做的回归测试 ──
  *
  * 这次重做要守住三件事，而且三件都是"改坏了肉眼看不出来"的那类：
- *  1. **不能丢功能**：46 个设置行、13 个分区、全部 id 与 data 锚点都还在；
+ *  1. **不能丢功能**：全部设置行、14 个分区、全部 id 与 data 锚点都还在；
  *  2. **不能把卡顿带回来**：设置页不挂玻璃/背景模糊，不跑无限动画，
  *     背景层不再有循环位移动画；
  *  3. **输入去抖不能丢字**：停止输入后写一次，失焦/卸载前必须 flush。
@@ -126,7 +126,7 @@ console.log('\n[S2] 设置页结构：功能一项都不能少');
   const layout = src('components/options/settings-layout.tsx');
   const primitives = src('components/options/setting-primitives.tsx');
 
-  ok('导航仍列出全部 12 个分区，顺序与页面一致', () => {
+  ok('导航仍列出全部分区（14 个），顺序与页面一致', () => {
     // 只取 SETTINGS_SECTIONS 那一段，避免把 GROUPS 的 id 也数进来
     const sectionList = layout.slice(
       layout.indexOf('export const SETTINGS_SECTIONS'),
@@ -139,6 +139,7 @@ console.log('\n[S2] 设置页结构：功能一项都不能少');
       'search',
       'context',
       'agent',
+      'organize',
       'memory',
       'personalize',
       'ideas',
@@ -146,6 +147,7 @@ console.log('\n[S2] 设置页结构：功能一项都不能少');
       'appearance',
       'pet',
       'data',
+      'security',
     ]);
     // 页面里每一节都要真的挂上（只登记导航等于空链接）
     for (const id of ids) {
@@ -154,6 +156,29 @@ console.log('\n[S2] 设置页结构：功能一项都不能少');
         `导航里的 ${id} 在页面里找不到`,
       );
     }
+  });
+
+  ok('设置搜索空态不卸载 children：搜错一次后换词还能继续搜', () => {
+    assert.match(layout, /\{noMatch && \(/);
+    assert.match(layout, /\{children\}/);
+    assert.doesNotMatch(layout, /noMatch \? \([\s\S]*?\) : \(\s*children\s*\)/);
+    assert.match(layout, /Object\.values\(visibleSections\)\.some\(Boolean\)/);
+  });
+
+  ok('自动整理设置独立成区，子设置与主开关用同一套嵌套缩进', () => {
+    assert.match(form, /<SettingsSection\s[\s\S]{0,200}id="organize"/);
+    assert.match(form, /<SettingRow\s+nested\s+label="自动整理到哪个根目录"/);
+    assert.match(primitives, /nested\?: boolean/);
+  });
+
+  ok('自动整理子项关掉总开关时禁用而不是卸载（搜索得到、看得到）', () => {
+    assert.match(form, /disabled=\{!\(config\.autoOrganizeNew \?\? true\)\}/);
+    assert.doesNotMatch(form, /\{\(config\.autoOrganizeNew \?\? true\) && \(\s*<>/);
+  });
+
+  ok('小屏的搜索框也挂了 ref：窄屏 ⌘K / / / Esc 才能用', () => {
+    assert.match(layout, /mobileSearchRef/);
+    assert.match(layout, /ref=\{mobileSearchRef\}/);
   });
 
   ok('关键控件 id 与测试锚点全部保留', () => {

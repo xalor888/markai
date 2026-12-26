@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FolderInput,
   Loader2,
   Monitor,
   Moon,
@@ -1086,17 +1087,6 @@ export function ConfigForm() {
               </ul>
             )}
           </SettingRow>
-          <ToggleRow
-            label="整理先进暂存区，由我确认"
-            keywords="暂存 预演 确认 staging organize approve"
-            checked={config.organizeStaging ?? true}
-            onCheckedChange={(v) => void update({ organizeStaging: v })}
-            hint={
-              config.organizeStaging ?? true
-                ? '新分类先放进书签栏的「自动整理」，在「整理记录」里点「应用」后才落位。可落到原文件夹、书签栏或指定文件夹。'
-                : '整理直接写进原文件夹，不经过暂存确认。'
-            }
-          />
         </SettingsSection>
       </ErrorBoundary>
 
@@ -1209,18 +1199,8 @@ export function ConfigForm() {
           id="agent"
           icon={Zap}
           title="Agent 行为"
-          description="执行前的确认、删除方式和新书签整理。"
-          keywords="agent 行为 删除 确认 计划 plan 整理 自动 organize"
-          footer={
-            <button
-              type="button"
-              onClick={() => void openUrl(chrome.runtime.getURL('page.html#organize'))}
-              className="flex items-center gap-1 text-2xs text-accent transition-colors hover:underline"
-            >
-              查看整理记录
-              <ArrowUpRight className="h-3 w-3" />
-            </button>
-          }
+          description="对话里的执行确认与删除方式。"
+          keywords="agent 行为 删除 确认 计划 plan"
         >
           <SettingRow
             label="删除确认"
@@ -1250,10 +1230,30 @@ export function ConfigForm() {
             hint={
               config.planMode
                 ? '改动书签前先列计划等你确认。删除仍按上面的设置。'
-                : '直接执行移动、新建、重命名，可用「撤销本次操作」回退。'
+                : '除整理走暂存确认外，移动、新建、重命名直接执行；可用「撤销本次操作」回退。'
             }
           />
+        </SettingsSection>
+      </ErrorBoundary>
 
+      {/* ── 自动整理 ── */}
+      <ErrorBoundary area="自动整理">
+        <SettingsSection
+          id="organize"
+          icon={FolderInput}
+          title="自动整理"
+          keywords="自动整理 organize 新书签 收藏 归类 根目录 书签栏 暂存 staging"
+          footer={
+            <button
+              type="button"
+              onClick={() => void openUrl(chrome.runtime.getURL('page.html#organize'))}
+              className="flex items-center gap-1 text-2xs text-accent transition-colors hover:underline"
+            >
+              查看整理记录
+              <ArrowUpRight className="h-3 w-3" />
+            </button>
+          }
+        >
           <ToggleRow
             label="新书签自动整理"
             keywords="自动整理 organize 新书签 收藏"
@@ -1261,52 +1261,67 @@ export function ConfigForm() {
             onCheckedChange={(v) => void update({ autoOrganizeNew: v })}
             hint={
               config.autoOrganizeNew ?? true
-                ? '收藏后自动归类，优先用已有文件夹；认不出就留在原地，可在「整理记录」撤销。'
-                : '关闭后新书签留在原地，可在「整理记录」里补整理。'
+                ? '收藏后自动归到已有分类。'
+                : '新书签留在原位。'
             }
           />
 
-          {/* 二级开关：只在上面的总开关打开时出现，避免调一个不生效的选项 */}
-          {(config.autoOrganizeNew ?? true) && (
-            <>
-              <SettingRow
-                label="自动整理到哪个根目录"
-                htmlFor="organize-target-scope"
-                keywords="整理范围 根目录 书签栏 其他书签 target scope"
-                hint={
-                  (config.organizeTargetScope ?? 'same-root') === 'bookmarks-bar'
-                    ? '一律整理到「书签栏」下。原本在「其他书签」「移动设备书签」的书签会先搬进书签栏再分类。'
-                    : '只在该书签所属的根目录下找分类。放在「其他书签」的书签不会跨到「书签栏」。'
-                }
-              >
-                <Select
-                  id="organize-target-scope"
-                  value={config.organizeTargetScope ?? 'same-root'}
-                  onChange={(e) =>
-                    void update({
-                      organizeTargetScope: e.target.value as 'same-root' | 'bookmarks-bar',
-                    })
-                  }
-                >
-                  <option value="same-root">当前根目录（默认）</option>
-                  <option value="bookmarks-bar">总是归到书签栏</option>
-                </Select>
-              </SettingRow>
+          {/* 二级项常驻可见（关掉总开关时禁用）：条件卸载会让「根目录」这类词搜不到 */}
+          <SettingRow
+            nested
+            label="自动整理到哪个根目录"
+            htmlFor="organize-target-scope"
+            keywords="整理范围 根目录 书签栏 其他书签 target scope"
+            hint={
+              !(config.autoOrganizeNew ?? true)
+                ? '先开启「新书签自动整理」。'
+                : (config.organizeTargetScope ?? 'same-root') === 'bookmarks-bar'
+                  ? '跨根时先把根目录直属书签移到书签栏，再按书签栏里的分类归类。'
+                  : '只在书签所在根目录里找分类，不跨根。'
+            }
+          >
+            <Select
+              id="organize-target-scope"
+              disabled={!(config.autoOrganizeNew ?? true)}
+              value={config.organizeTargetScope ?? 'same-root'}
+              onChange={(e) =>
+                void update({
+                  organizeTargetScope: e.target.value as 'same-root' | 'bookmarks-bar',
+                })
+              }
+            >
+              <option value="same-root">书签所在根目录（默认）</option>
+              <option value="bookmarks-bar">总是归到书签栏</option>
+            </Select>
+          </SettingRow>
 
-              <ToggleRow
-                nested
-                label="允许 AI 参与自动整理"
-              keywords="AI 整理 自动 请求 隐私"
-                checked={config.autoOrganizeAi ?? true}
-                onCheckedChange={(v) => void update({ autoOrganizeAi: v })}
-                hint={
-                  config.autoOrganizeAi ?? true
-                    ? '认不出归属时问一次模型，每次收藏最多一次请求；关闭后只用本地规则，不发送网址。'
-                    : '关闭：只用本地规则和域名判断，不向服务商发送网址。'
-                }
-              />
-            </>
-          )}
+          <ToggleRow
+            nested
+            label="允许 AI 参与自动整理"
+            keywords="AI 整理 自动 请求 隐私"
+            checked={config.autoOrganizeAi ?? true}
+            onCheckedChange={(v) => void update({ autoOrganizeAi: v })}
+            disabled={!(config.autoOrganizeNew ?? true)}
+            hint={
+              !(config.autoOrganizeNew ?? true)
+                ? '先开启「新书签自动整理」。'
+                : config.autoOrganizeAi ?? true
+                  ? '本地规则认不出时，再问一次模型。'
+                  : '只用本地规则，不向服务商发送网址。'
+            }
+          />
+
+          <ToggleRow
+            label="Agent 整理先进暂存区"
+            keywords="整理 暂存 预演 确认 staging organize approve 自动整理"
+            checked={config.organizeStaging ?? true}
+            onCheckedChange={(v) => void update({ organizeStaging: v })}
+            hint={
+              config.organizeStaging ?? true
+                ? '只作用于 Agent 发起的整理：在「整理记录」里点「应用」后才落位。'
+                : 'Agent 整理直接写进原文件夹。'
+            }
+          />
         </SettingsSection>
       </ErrorBoundary>
 

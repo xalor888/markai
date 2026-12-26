@@ -208,7 +208,7 @@ export function MoreMenu({
             className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted"
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">收藏后自动整理</span>
+            <span className="min-w-0 flex-1 truncate">新书签自动整理</span>
             <span
               className={cn(
                 'shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium',

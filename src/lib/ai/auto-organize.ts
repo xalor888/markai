@@ -287,6 +287,24 @@ async function ensureInTargetRoot(
 }
 
 /**
+ * 已经有明确落点后才调用：必要时先把书签搬到目标根，再落进分类。
+ *
+ * 不能在一开始就跨根：`bookmarks-bar` 模式下很多书签最终是
+ * 「认不出 → 保持原位」。先搬再判会把这些书签悄悄挪到书签栏根，
+ * 与返回的「保持原位」自相矛盾。
+ */
+async function placeIntoFolder(
+  bookmarkId: string,
+  node: BNode,
+  folder: BNode,
+  targetRootId: string,
+  ownRootId: string,
+): Promise<string> {
+  await ensureInTargetRoot(bookmarkId, node, targetRootId, ownRootId);
+  return moveInto(bookmarkId, folder);
+}
+
+/**
  * 主入口：整理一个新建书签。
  * 返回结构化结果而不是抛错——后台监听器必须能把「没整理成」如实告诉用户。
  */
@@ -349,16 +367,20 @@ export async function autoOrganizeBookmark(
   let rootId: string;
   let folders: FolderOption[];
   let rootNode: BNode | undefined;
+  /** 书签真实所属的根 id：`preferBar` 会改写 rootId 之前先留一份，不用再跑一次全树。 */
+  let ownRootId: string | undefined;
   if (opts.context) {
     // 批量场景：根目录与候选文件夹都由调用方按批准备好，这里不再碰全树。
     // 注意：批量上下文里已经锁定了 rootId，不再按 scope 二次改写——
     // 一批评到一半换根会让上下文缓存（folders）与真实树脱节。
     rootId = opts.context.rootId;
+    ownRootId = opts.context.rootId;
     folders = opts.context.folders;
   } else {
     const rootInfo = await findRootOf(id).catch(() => null);
     if (!rootInfo) return { ok: false, action: 'skipped', detail: '无法定位所属根目录' };
     rootId = rootInfo.rootId;
+    ownRootId = rootInfo.rootId;
     rootNode = rootInfo.root;
     folders = collectFolderOptions(rootInfo.root);
 
@@ -422,8 +444,7 @@ export async function autoOrganizeBookmark(
    * 书签**真实所属**的根 id：只有它才能判断"是不是在根目录层级"。
    * scope 改写后的 rootId 是"要整理到哪个根"，两者在 bookmarks-bar 模式下可能不同。
    */
-  const ownRoot = await findRootOf(id).catch(() => null);
-  const trueRootId = ownRoot?.rootId ?? rootId;
+  const trueRootId = ownRootId ?? rootId;
   // 尊重用户既有分类：只有放在（自己的）根目录、或放在「自动整理」容器里的才继续自动归类
   const parentIsRoot = !parentNode || parentNode.id === trueRootId;
   const isAtRootOrContainer = parentIsRoot || parentNode?.title === AUTO_CONTAINER;
@@ -439,19 +460,6 @@ export async function autoOrganizeBookmark(
   const owner = isRecording() ? null : `auto-organize:${id}`;
   if (owner) await beginUndoTransaction(owner);
   try {
-    /*
-     * 跨根整理（`bookmarks-bar` 模式）：先把书签搬到书签栏根下，再做分类。
-     *
-     * 只在**确实要整理**（已通过上面的 isAtRootOrContainer 判断）时才搬——
-     * 否则"用户手放在其他根的分类里"的书签会被顺手拉到书签栏，那是破坏。
-     */
-    const crossedRoot = await ensureInTargetRoot(id, node, rootId, trueRootId);
-    if (crossedRoot) {
-      // 节点位置变了：后续幂等检查（同域名文件夹）要基于新父级重新取。
-      const fresh = (await chrome.bookmarks.get(id).catch(() => [] as BNode[]))[0];
-      if (fresh) node.parentId = fresh.parentId;
-    }
-
     // AI 未配置完整（缺 Key / 模型）时不发注定失败的请求，直接走本地规则 + 域名兜底。
     // 用户也可以在设置里关掉「允许 AI 参与自动分类」：本地规则已经能覆盖常见站点，
     // 关掉后收藏动作不会把网址发给服务商，也不会产生 token 成本。
@@ -475,7 +483,7 @@ export async function autoOrganizeBookmark(
     if (isConfidentMatch(localMatch) && localMatch && localMatch.folder.id !== node.parentId) {
       const targetNode = (await chrome.bookmarks.get(localMatch.folder.id).catch(() => [] as BNode[]))[0];
       if (targetNode && !targetNode.url) {
-        const path = await moveInto(id, targetNode);
+        const path = await placeIntoFolder(id, node, targetNode, rootId, trueRootId);
         // 这一分支在问模型之前就走完了，不存在「AI 失败」这回事
         // 本地规则高置信度直接采纳：这条没花一次模型调用
         return {
@@ -504,7 +512,7 @@ export async function autoOrganizeBookmark(
         }
         const targetNode = (await chrome.bookmarks.get(target.id).catch(() => [] as BNode[]))[0];
         if (targetNode && !targetNode.url) {
-          const path = await moveInto(id, targetNode);
+          const path = await placeIntoFolder(id, node, targetNode, rootId, trueRootId);
           return { ok: true, action: 'moved', detail: `已归入「${path}」`, target: path, via: 'model', ...(owner ? { runId: owner } : {}) };
         }
       }
@@ -518,7 +526,7 @@ export async function autoOrganizeBookmark(
         : await ensureFolder(rootId, aiPick.newFolder, folders);
       rememberFolder(opts.context, folder, rootId);
       if (!folder.url) {
-        const path = await moveInto(id, folder);
+        const path = await placeIntoFolder(id, node, folder, rootId, trueRootId);
         return {
           ok: true,
           action: existing ? 'moved' : 'created',
@@ -535,7 +543,7 @@ export async function autoOrganizeBookmark(
     if (localMatch && localMatch.folder.id !== node.parentId) {
       const targetNode = (await chrome.bookmarks.get(localMatch.folder.id).catch(() => [] as BNode[]))[0];
       if (targetNode && !targetNode.url) {
-        const path = await moveInto(id, targetNode);
+        const path = await placeIntoFolder(id, node, targetNode, rootId, trueRootId);
         return {
           ok: true,
           action: 'moved',

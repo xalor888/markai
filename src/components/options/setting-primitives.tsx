@@ -107,6 +107,8 @@ export interface SettingRowProps {
   action?: ReactNode;
   /** 控件换行到标签下方（多行控件：请求头、滑块、记忆列表） */
   wide?: boolean;
+  /** 子设置：缩进一层，挂在上一行的开关下面 */
+  nested?: boolean;
   /** 覆盖右列宽度（默认 288px） */
   controlClassName?: string;
   children: ReactNode;
@@ -119,6 +121,7 @@ export function SettingRow({
   keywords,
   action,
   wide = false,
+  nested = false,
   controlClassName,
   children,
 }: SettingRowProps) {
@@ -142,6 +145,7 @@ export function SettingRow({
       data-setting-row
       className={cn(
         'px-1 py-3',
+        nested && 'pl-7',
         wide
           ? 'flex flex-col gap-2'
           : 'flex flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-6',

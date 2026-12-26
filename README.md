@@ -11,7 +11,7 @@
 ---
 
 > 想知道**怎么用**（而不是有什么功能）→ [`docs/user-guide.md`](docs/user-guide.md)
-> 想知道**每个版本改了什么** → [`docs/release-notes-0.2.187.md`](docs/release-notes-0.2.187.md)（历史版本都在 `docs/release-notes-*.md`，或看 [Releases](https://github.com/xalor888/markai/releases)）
+> 想知道**每个版本改了什么** → [`docs/release-notes-0.2.198.md`](docs/release-notes-0.2.198.md)（历史版本都在 `docs/release-notes-*.md`，或看 [Releases](https://github.com/xalor888/markai/releases)）
 > 想让**外部 Agent 通过本机桥操作书签** → [`docs/external-api.md`](docs/external-api.md)
 
 ## 核心能力
@@ -49,7 +49,19 @@
 | **对外接口（MCP / CLI / Skill）** | 本机桥 `tools/markai-bridge.mjs` 只监听 `127.0.0.1`，MCP stdio 实现 `initialize` / `tools/list` / `tools/call` / `ping`；三种接入共用一条队列、一个 token、一份审计。11 个工具（5 只读 + 6 写），写操作默认关闭，**外部调用的删除永远只提议**。详见 [`docs/external-api.md`](docs/external-api.md) |
 | 深色模式 | 跟随系统 + 手动切换（深色 `#0e1116`，零紫色零品红）；键盘焦点环、选区色、光标色均已定制 |
 
-### 这一版新增 / 修复（0.2.187）
+### 这一版新增 / 修复（0.2.198）
+
+**自动整理设置区重做，修设置搜索死锁与跨根误搬。**
+
+- 新增独立「自动整理」分区，把新书签自动整理、根目录范围、允许 AI 参与、Agent 整理暂存区
+  四项收拢；子设置缩进、总开关关闭时禁用而不消失；
+- 修设置搜索无结果后换词永远「没有匹配」的死锁，补上漏登记的「安全机制」分区与窄屏搜索快捷键；
+- 修 `bookmarks-bar` 模式下「认不出分类也先把书签搬走」却返回「保持原位」的缺陷，
+  并去掉每次自动整理重复的全树遍历。
+
+完整说明见 [`docs/release-notes-0.2.198.md`](docs/release-notes-0.2.198.md)。
+
+#### 0.2.187
 
 **260px 侧栏工具栏不再越界。**
 

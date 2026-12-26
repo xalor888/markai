@@ -26,6 +26,8 @@ export const DEFAULT_CONFIG: AIConfig = {
   autoOrganizeNew: true,
   // 自动整理允许调用 AI（关掉则只用本地规则，见 auto-organize.ts）
   autoOrganizeAi: true,
+  // 自动整理的目标根目录：默认沿用书签所在的根，不跨根
+  organizeTargetScope: 'same-root',
   /**
    * 整理先落暂存区（默认开启）。
    *

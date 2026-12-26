@@ -9445,6 +9445,35 @@ async function okA(name: string, fn: () => Promise<void> | void) {
       );
     });
 
+    /*
+     * 回归：`bookmarks-bar` 模式曾经在分类之前就把书签搬进书签栏根。
+     * 于是认不出分类的书签返回 action:'skipped'（detail 写「保持原位」），
+     * 实际却已经从「其他书签」挪到了书签栏根——「保持原位」成了假话。
+     *
+     * 跨根只能在**确定要落进某个分类**之后发生；认不出就一个节点都不要动。
+     */
+    await okA('总是归到书签栏：认不出分类时保持原位，不能被先搬走', async () => {
+      storageMap.set('markai.config', {
+        providerId: 'deepseek',
+        autoOrganizeNew: true,
+        organizeTargetScope: 'bookmarks-bar',
+      });
+      const probe = await mockBookmarks.create({
+        parentId: '2', // 其他书签
+        title: '完全不认识的站点',
+        url: 'https://no-match-zzq7.example/page',
+      });
+      getTreeCalls = 0;
+      try {
+        const res = await autoOrganizeBookmark(probe.id);
+        assert.equal(res.action, 'skipped', `应保持原位，实际 ${res.action}: ${res.detail}`);
+        assert.equal(nodeById(probe.id)!.parentId, '2', '说「保持原位」就不能把书签先挪进书签栏');
+        assert.equal(getTreeCalls, 2, '一次定位原根 + 一次找书签栏就够了，不许再为 same-root 重跑全树');
+      } finally {
+        await mockBookmarks.removeTree(probe.id).catch(() => {});
+      }
+    });
+
     // 清理现场：避免影响后续用例的根目录结构
     /*
      * 回归护栏：书签栏根 id **不是恒定的 '1'**。

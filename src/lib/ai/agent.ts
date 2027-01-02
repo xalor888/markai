@@ -12,7 +12,8 @@ import {
 import { formatMemoriesForPrompt, getMemories, type MemoryItem } from './memory';
 import { personalInstruction } from '@/lib/pet/personal';
 import { API_TOOL_DEFINITIONS, buildTimeContext, organizeStagingInstruction, PLAN_MODE_INSTRUCTION, SYSTEM_PROMPT } from './prompts';
-import { executeTool, TOOL_META, type ToolOutput } from './tools';
+import { executeTool, type ToolOutput } from './tools';
+import { TOOL_META } from './tools/meta';
 import { applyPlan, buildPlan, classifyTool, stepCountOf, type PlannedStep } from './turn-plan';
 // 只读/写/声明/闸门的分类**只有 turn-plan 一份**：历史上同一份名单抄成两份，
 // 结果一份加了新工具、另一份没加——并行集合与确认集合开始互相矛盾，谁也说不清哪份是真的。

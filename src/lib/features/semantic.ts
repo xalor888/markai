@@ -10,6 +10,7 @@
  */
 
 import { flattenBookmarks, type TimelineItem } from '@/lib/bookmarks/timeline';
+import { findNode } from '@/lib/bookmarks/tree';
 import { scoreItem } from '@/lib/command/search';
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
@@ -78,15 +79,6 @@ function reasonOf(score: number): SemanticHit['reason'] {
 function scopedItems(roots: BNode[], folderId: string): TimelineItem[] {
   const found = findNode(roots, folderId);
   return found ? flattenBookmarks([found]) : [];
-}
-
-function findNode(nodes: BNode[], id: string): BNode | null {
-  for (const n of nodes) {
-    if (n.id === id) return n;
-    const hit = n.children ? findNode(n.children, id) : null;
-    if (hit) return hit;
-  }
-  return null;
 }
 
 /**

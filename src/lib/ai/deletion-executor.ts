@@ -7,7 +7,7 @@
  * 与 Agent 轮次的关系：如果此刻已有轮次的事务在记录（`isRecording()`），这里**并入**那一轮
  * ——既不开新事务也不结束它，否则会把一个轮次的日志切成两段。
  */
-import { ensureRoots } from './tools';
+import { ensureRoots } from './tools/context';
 import { jRemove } from '@/lib/undo/mutations';
 import {
   beginUndoTransaction,

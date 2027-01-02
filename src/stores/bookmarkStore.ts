@@ -2,6 +2,9 @@
 
 import { create } from 'zustand';
 import { pushToast } from '@/lib/toast';
+import { findNode } from '@/lib/bookmarks/tree';
+
+export { findNode };
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
 export type { BNode };
@@ -452,18 +455,6 @@ export function buildTitlePathMap(nodes: readonly BNode[]): Map<string, string> 
   };
   walk(nodes, '');
   return map;
-}
-
-/** 在树中查找节点（id → 节点） */
-export function findNode(nodes: BNode[], id: string): BNode | null {
-  for (const n of nodes) {
-    if (n.id === id) return n;
-    if (n.children) {
-      const found = findNode(n.children, id);
-      if (found) return found;
-    }
-  }
-  return null;
 }
 
 /**

@@ -10,7 +10,7 @@
  * 抢 `/v1/result`。只让 Service Worker 跑是唯一正确的拓扑。
  */
 import { EXTERNAL_STORAGE_KEY, type ExternalApiConfig } from '@/lib/features/external';
-import { readExternalConfig, startExternalRuntime, stopExternalRuntime } from './runtime';
+import { readExternalConfig } from './store';
 
 /**
  * ── 为什么需要这个闹钟 ──
@@ -87,7 +87,16 @@ export function installExternalApi(): void {
    * startExternalRuntime 自己是幂等的（先 stop 再起），
    * 所以每次 SW 启动都调用它是安全的。
    */
-  void readExternalConfig().then((config) => {
+  /*
+   * 只在 Service Worker 内才动态加载执行器 runtime。
+   * UI 页面（设置页/侧栏/完整页）也会跑 installFeatures，但它们在上面
+   * isServiceWorkerContext() 就已早退；若顶层静态 import runtime，打包器会把
+   * 36 个工具执行器与 zod 一并塞进所有页面的预加载共享 chunk。
+   * 预先发起 import 让 SW 冷启动少等一拍，监听器本身仍在顶层同步注册。
+   */
+  const runtimeModule = import('./runtime');
+
+  void Promise.all([readExternalConfig(), runtimeModule]).then(([config, { startExternalRuntime }]) => {
     if (config?.enabled && config.token) startExternalRuntime(config);
     void syncWakeAlarm(config ?? null);
   });
@@ -99,7 +108,7 @@ export function installExternalApi(): void {
   try {
     chrome.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name !== EXTERNAL_WAKE_ALARM) return;
-      void readExternalConfig().then((config) => {
+      void Promise.all([readExternalConfig(), runtimeModule]).then(([config, { startExternalRuntime }]) => {
         if (!config?.enabled || !config.token) {
           void syncWakeAlarm(null);
           return;
@@ -128,7 +137,7 @@ export function installExternalApi(): void {
       const prev = changes[EXTERNAL_STORAGE_KEY].oldValue as Partial<ExternalApiConfig> | undefined;
       const next = changes[EXTERNAL_STORAGE_KEY].newValue as Partial<ExternalApiConfig> | undefined;
       if (!next?.enabled || !next.token) {
-        stopExternalRuntime();
+        void runtimeModule.then((m) => m.stopExternalRuntime());
         void syncWakeAlarm(null);
         return;
       }
@@ -142,7 +151,7 @@ export function installExternalApi(): void {
       ) {
         return;
       }
-      void readExternalConfig().then((config) => {
+      void Promise.all([readExternalConfig(), runtimeModule]).then(([config, { startExternalRuntime }]) => {
         if (config) startExternalRuntime(config);
         void syncWakeAlarm(config ?? null);
       });
@@ -157,5 +166,5 @@ export function installExternalApi(): void {
  * （循环本身由 stopExternalRuntime 停掉。）
  */
 export function resetExternalInstallForTest(): void {
-  stopExternalRuntime();
+  void import('./runtime').then((m) => m.stopExternalRuntime());
 }

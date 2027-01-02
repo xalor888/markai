@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { retrySafety, cancelNote } from '@/lib/chat/retry-safety';
 import { uid } from '@/lib/format';
 import { pushToast } from '@/lib/toast';
-import { MUTATING_TOOLS } from '@/lib/ai/tools';
+import { MUTATING_TOOLS } from '@/lib/ai/tools/meta';
 import type {
   ChatInbound,
   ChatMessage,

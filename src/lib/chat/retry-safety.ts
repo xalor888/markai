@@ -1,4 +1,4 @@
-import { MUTATING_TOOLS } from '@/lib/ai/tools';
+import { MUTATING_TOOLS } from '@/lib/ai/tools/meta';
 import type { ChatBlock } from '@/lib/ai/types';
 
 /**

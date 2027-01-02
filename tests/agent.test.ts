@@ -189,8 +189,11 @@ let nextId = 100;
 const nodeById = (id: string): FNode | undefined => store.find((n) => n.id === id);
 const childrenOf = (pid: string): FNode[] => store.filter((n) => n.parentId === pid);
 
-function toApi(n: FNode): chrome.bookmarks.BookmarkTreeNode {
-  const children = childrenOf(n.id);
+// 与真实 Chrome API 一致：只有 getTree / getSubTree 返回 children，
+// get / getChildren / create / move / update 均只返回当前节点（不携带子树）。
+// 之前默认递归填 children 导致大库下每次 get/move 都全表扫描子孙，5k 节点库单次运行多花十几秒。
+function toApi(n: FNode, withChildren = false): chrome.bookmarks.BookmarkTreeNode {
+  const children = withChildren ? childrenOf(n.id) : [];
   return {
     id: n.id,
     parentId: n.parentId,
@@ -199,7 +202,7 @@ function toApi(n: FNode): chrome.bookmarks.BookmarkTreeNode {
     dateAdded: n.dateAdded,
     dateLastUsed: n.dateLastUsed,
     syncing: false,
-    ...(children.length ? { children: children.map((c) => toApi(c)) } : {}),
+    ...(children.length ? { children: children.map((c) => toApi(c, true)) } : {}),
   };
 }
 
@@ -347,12 +350,12 @@ const mockBookmarks = {
   getTree: async () => {
     if (getTreeDelayMs > 0) await new Promise((r) => setTimeout(r, getTreeDelayMs));
     getTreeCalls++;
-    return [toApi({ id: '0', title: '', dateAdded: 0 })];
+    return [toApi({ id: '0', title: '', dateAdded: 0 }, true)];
   },
   getSubTree: async (id: string) => {
     const node = nodeById(id);
     assert(node, `getSubTree: 节点 ${id} 不存在`);
-    return [toApi(node)];
+    return [toApi(node, true)];
   },
   get: async (ids: string | string[]) => {
     const list = Array.isArray(ids) ? ids : [ids];
@@ -781,6 +784,24 @@ async function okA(name: string, fn: () => Promise<void> | void) {
   }
   passed++;
   console.log(`  ✔ ${name}`);
+}
+
+/**
+ * 把回调期间的重试退避等待（1s / 2s / …）等比缩到毫秒级：
+ * 只压缩真实墙钟时间，退避先后顺序、重试次数、onRetry/onRestart 回调与取消逻辑完全不变。
+ * 仅作用于本测试单次 await 内（测试串行执行），不影响其它用例的真实节流/轮询计时。
+ */
+async function withFastBackoff<T>(fn: () => Promise<T>): Promise<T> {
+  const realSet = globalThis.setTimeout;
+  globalThis.setTimeout = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => {
+    const scaled = typeof ms === 'number' && ms >= 500 && ms <= 8000 ? Math.max(5, Math.round(ms / 50)) : ms;
+    return realSet(handler as () => void, scaled, ...args);
+  }) as typeof setTimeout;
+  try {
+    return await fn();
+  } finally {
+    globalThis.setTimeout = realSet;
+  }
 }
 
 (async () => {
@@ -1533,7 +1554,7 @@ async function okA(name: string, fn: () => Promise<void> | void) {
       sseResponse([sseEvent(JSON.stringify({ choices: [{ delta: { content: '重连成功' } }] })), sseEvent('[DONE]')]),
     ];
     const events: ChatOutbound[] = [];
-    await runTurn('hi', events);
+    await withFastBackoff(() => runTurn('hi', events));
     ok('网络错误后自动重连并完成', () => {
       assert.equal(fetchCalls.length, 3, '共 3 次请求：2 次失败 + 1 次成功');
       // 重试只发状态事件：正文里不能出现「正在重试」，否则会被当成模型说的话
@@ -8234,18 +8255,20 @@ async function okA(name: string, fn: () => Promise<void> | void) {
 
     const texts: string[] = [];
     let restarts = 0;
-    const turn = await chatCompletion(
-      TEST_CONFIG,
-      [{ role: 'user', content: 'hi' }],
-      [],
-      new AbortController().signal,
-      {
-        onText: (t) => texts.push(t),
-        onToolCall: () => {},
-        onRestart: () => {
-          restarts++;
+    const turn = await withFastBackoff(() =>
+      chatCompletion(
+        TEST_CONFIG,
+        [{ role: 'user', content: 'hi' }],
+        [],
+        new AbortController().signal,
+        {
+          onText: (t) => texts.push(t),
+          onToolCall: () => {},
+          onRestart: () => {
+            restarts++;
+          },
         },
-      },
+      ),
     );
 
     ok('回复中途被截断：整轮重发，而不是把半截工具调用发出去', () => {
@@ -19177,7 +19200,7 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
        */
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
-        const delay = url.includes('slow') ? 1500 : 100;
+        const delay = url.includes('slow') ? 150 : 10;
         await new Promise((r) => realSet(r, delay));
         return new Response(null, { status: 200 });
       }) as typeof fetch;
@@ -19194,8 +19217,8 @@ await okA('每个已实现的工具都有中文标签（不让裸工具名漏到
         () => {},
         () => {},
       );
-      // 等 slow-1 收尾——它的 tick 就是那条迟到的进度回调
-      await new Promise((r) => realSet(r, 2000));
+      // 等 slow-1 收尾——它的 tick 就是那条迟到的进度回调（slow 延迟 150ms，300ms 足够落地）
+      await new Promise((r) => realSet(r, 300));
       assert.equal(
         live.size,
         0,

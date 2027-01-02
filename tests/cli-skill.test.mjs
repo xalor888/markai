@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,7 +21,16 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const CLI = join(ROOT, 'tools', 'markai.mjs');
 const SKILL = join(ROOT, 'skills', 'markai-bookmarks', 'SKILL.md');
-const TOOLS_SRC = readFileSync(join(ROOT, 'src', 'lib', 'ai', 'tools.ts'), 'utf8');
+// 工具拆分后：TOOL_MAP 在门面 tools.ts，schema/类型/proposeDeletions 在 tools/*.ts 领域模块。
+// 合并读取门面与全部子模块源码，既有正则与切片断言不变。
+const TOOLS_DIR = join(ROOT, 'src', 'lib', 'ai', 'tools');
+const TOOLS_SRC = [
+  readFileSync(join(ROOT, 'src', 'lib', 'ai', 'tools.ts'), 'utf8'),
+  ...readdirSync(TOOLS_DIR)
+    .filter((f) => f.endsWith('.ts'))
+    .sort()
+    .map((f) => readFileSync(join(TOOLS_DIR, f), 'utf8')),
+].join('\n');
 
 let passed = 0;
 async function ok(name, fn) {

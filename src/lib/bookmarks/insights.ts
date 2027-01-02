@@ -17,6 +17,8 @@
  * 只清掉明确无意义的追踪参数与锚点——宁可少报，也不要把不同页面误合并。
  */
 
+import { rootLabel } from './tree';
+
 type BNode = chrome.bookmarks.BookmarkTreeNode;
 
 export interface LibraryItem {
@@ -130,16 +132,6 @@ export function normalizeUrlForDup(url: string): string {
   } catch {
     return raw.toLowerCase();
   }
-}
-
-/** 根节点的显示名（Chrome 根 id 固定：1 书签栏 / 2 其他书签 / 3 移动设备） */
-function rootLabel(node: BNode): string {
-  const title = (node.title || '').trim();
-  if (title) return title;
-  if (node.id === '1') return '书签栏';
-  if (node.id === '2') return '其他书签';
-  if (node.id === '3') return '移动设备';
-  return '根目录';
 }
 
 /**

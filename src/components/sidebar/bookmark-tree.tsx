@@ -62,6 +62,7 @@ import { createDelayedOpen } from '@/lib/bookmarks/delayed-open';
 import { pushToast } from '@/lib/toast';
 import { openUrl, openUrls, openUrlsInGroup } from '@/lib/open-url';
 import { moveManyWithToast } from '@/lib/bookmarks/bulk';
+import { findNode } from '@/lib/bookmarks/tree';
 import { cn } from '@/lib/utils';
 import { buildOrganizePrompt } from '@/lib/ai/organize-prompt';
 import { useConfigStore } from '@/stores/configStore';
@@ -1427,18 +1428,6 @@ export function ContextMenuOverlay() {
       </div>
     </>
   );
-}
-
-/** 在树中查找节点 */
-function findNode(nodes: BNode[], id: string): BNode | null {
-  for (const n of nodes) {
-    if (n.id === id) return n;
-    if (n.children) {
-      const found = findNode(n.children, id);
-      if (found) return found;
-    }
-  }
-  return null;
 }
 
 /** 查找节点在其父目录中的真实位置（行间排序用） */

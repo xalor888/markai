@@ -37,7 +37,7 @@ import {
   readAudit,
   readExternalConfig,
   writeExternalConfig,
-} from '@/lib/external/runtime';
+} from '@/lib/external/store';
 import { pushToast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 

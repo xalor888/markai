@@ -60,7 +60,7 @@ export function findDomainFolderCreation(files: { path: string; text: string }[]
  * 判据有两个，满足其一即可：
  *  1. 文件路径里带 domain / categorize（专门的模块）；
  *  2. **所在函数**的名字带 domain / categorize ——
- *     真正的实现在 `lib/ai/tools.ts` 的 `autoCategorize` 里，只看文件路径会误报。
+ *     真正的实现在 `lib/ai/tools/organize.ts` 的 `autoCategorize` 里，只看文件路径会误报。
  */
 function isControlled(path: string, lines: string[], lineIndex: number): boolean {
   if (/domain|categorize/i.test(path)) return true;

@@ -10,6 +10,7 @@
  */
 
 import { getHost } from '@/lib/format';
+import { rootLabel } from './tree';
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
 
@@ -33,15 +34,6 @@ interface FolderInfo {
   relPath: string;
   path: string;
   hostCounts: Map<string, number>;
-}
-
-function rootLabel(node: BNode): string {
-  const title = (node.title || '').trim();
-  if (title) return title;
-  if (node.id === '1') return '书签栏';
-  if (node.id === '2') return '其他书签';
-  if (node.id === '3') return '移动设备';
-  return '根目录';
 }
 
 function normalizePath(path: string): string {

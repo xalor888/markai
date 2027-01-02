@@ -36,7 +36,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { formatRelativeTime, safeJsonParse, truncate } from '@/lib/format';
 import { copyText } from '@/lib/clipboard';
-import { TOOL_META } from '@/lib/ai/tools';
+import { TOOL_META } from '@/lib/ai/tools/meta';
 import { useBookmarkStore, findNode, resolveTitlePath } from '@/stores/bookmarkStore';
 import type { ChatMessage, ToolCallRecord } from '@/lib/ai/types';
 import { mutatedEmptyReplyNote, retrySafety } from '@/lib/chat/retry-safety';

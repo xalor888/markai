@@ -12,7 +12,7 @@
  * 「最近使用 → 最近收藏」保留向量，其余降级为仅关键词，并在状态里如实计数。
  */
 
-import { EMBED_DIM, TOKENIZER_VERSION, embedBookmark, type BookmarkEmbedInput } from './local-embed';
+import { EMBED_DIM, TOKENIZER_VERSION, embedBookmark, hash32, type BookmarkEmbedInput } from './local-embed';
 
 type BNode = chrome.bookmarks.BookmarkTreeNode;
 
@@ -288,17 +288,8 @@ export function planDegradedIds(entries: IndexEntry[], budget = STORAGE_BUDGET_B
 
 /* ── 分片 ── */
 
-function fnv1a(text: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
-
 export function bucketOf(id: string, shards: number): number {
-  return shards <= 1 ? 0 : fnv1a(id) % shards;
+  return shards <= 1 ? 0 : hash32(id) % shards;
 }
 
 /** 选一个让每片都不超过 SHARD_LIMIT 的分片数（id 哈希分布不均时逐次加片） */

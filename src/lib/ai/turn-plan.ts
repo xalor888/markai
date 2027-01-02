@@ -9,12 +9,12 @@
  * 1. **安全默认**：`applyPlan` 不显式传 `confirmed: true` 就一条都不执行——"忘记确认"的
  *    后果必须是"什么也没发生"，而不是"悄悄全做了"；
  * 2. **闸门类不进计划**：`propose_deletions` / `delete_all_bookmarks` 本身已经是"延迟的
- *    删除"（自带 confirm/auto 闸门，见 tools.ts:1709）。把它们塞进计划等于二次延迟，还会
+ *    删除"（自带 confirm/auto 闸门，见 tools/cleanup.ts 的 proposeDeletions/deleteAllBookmarks）。把它们塞进计划等于二次延迟，还会
  *    让人误以为"确认计划 = 授权删除"。所以它们不进计划，保持自己的闸门。
  * 3. **失败不静默中断**：逐条捕获、继续执行、如实计数并带上首个原因——沿用
  *    `lib/bookmarks/bulk.ts` 的口径，不另起一套。
  */
-import { TOOL_META } from './tools';
+import { TOOL_META } from './tools/meta';
 
 export type ToolClass = 'read' | 'write' | 'gate' | 'declare' | 'unknown';
 
@@ -48,7 +48,7 @@ export const READ_TOOL_NAMES: readonly string[] = [...READ_TOOLS];
 
 /**
  * 闸门类工具：**自身即延迟**，不并入轮次计划。
- * 两者都会按 `deleteMode` 要么只产生提议、要么直接执行删除（`tools.ts:1717-1760`、`1787+`）。
+ * 两者都会按 `deleteMode` 要么只产生提议、要么直接执行删除（见 tools/cleanup.ts 的对应实现）。
  */
 const GATE_TOOLS = new Set(['propose_deletions', 'delete_all_bookmarks']);
 

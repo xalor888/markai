@@ -466,5 +466,5 @@ node tools/install-skill.mjs                                       # Skills
 
 ## 许可
 
-[MIT License](LICENSE) © 2026 xalor888。可自由使用、修改、再分发（含商用），
+[MIT License](LICENSE) © 2026-2027 xalor888。可自由使用、修改、再分发（含商用），
 只需保留版权与许可声明；软件按"原样"提供，不附带任何担保。
